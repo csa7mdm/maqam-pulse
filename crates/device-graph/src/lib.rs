@@ -2,10 +2,13 @@
 //!
 //! Pure `std`, zero external crates. Depends only on `core_telemetry`.
 
+pub mod bluetooth;
 pub mod diagnostics;
 pub mod graph;
 pub mod win32_metrics;
 pub mod win32_watcher;
+
+pub use bluetooth::{bluetooth_bridge_status, BluetoothBridgeReport, BluetoothPeer};
 
 pub use diagnostics::{
     clean_temp_safe, format_wanis_companion_card, full_diagnostic, kill_user_process, net_pulse,

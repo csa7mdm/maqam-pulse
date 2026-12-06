@@ -2,7 +2,7 @@
   "manifest_version": "0.2",
   "name": "maqam-pulse",
   "display_name": "Maqam Pulse (مقام بلس · ونيس)",
-  "version": "0.9.0",
+  "version": "1.0.0",
   "description": "395 KB pure-Rust, zero-dependency local MCP 2.0 server for <60ms PC diagnostics, multi-device fleet management, Pomodoro focus, and Wanis friendly care cards.",
   "author": {
     "name": "Maqam (csa7mdm)",
@@ -37,6 +37,9 @@
   "tools": [
     { "name": "full_diagnostic", "description": "1-call pure-Rust full PC diagnostic (0-100 score + 2-phase safe plan)" },
     { "name": "network_doctor", "description": "Deep Network Doctor: separates Router/Wi-Fi vs ISP vs DNS failures + offline rescue code" },
+    { "name": "bluetooth_bridge_status", "description": "Scan local Bluetooth radio & paired phones for Wanis Offline Rescue Bridge" },
+    { "name": "profile_get", "description": "Read optional local user profile (Dev vs Wanis Senior mode + Marketplace @handle)" },
+    { "name": "card_world_list", "description": "List Card World consent & marketplace cards" },
     { "name": "fleet_devices", "description": "List all registered Maqam Pulse devices and active target" },
     { "name": "fleet_register", "description": "Label this device or register a peer device in your fleet" },
     { "name": "fleet_switch", "description": "Switch the active device context by id" },

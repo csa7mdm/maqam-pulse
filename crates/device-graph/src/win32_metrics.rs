@@ -85,14 +85,44 @@ fn sample_fast_win32() -> FastMetrics {
     }
 
     unsafe {
-        let mut idle = FILETIME { dw_low_date_time: 0, dw_high_date_time: 0 };
-        let mut kernel = FILETIME { dw_low_date_time: 0, dw_high_date_time: 0 };
-        let mut user = FILETIME { dw_low_date_time: 0, dw_high_date_time: 0 };
-        let cpu = if GetSystemTimes(&mut idle, &mut kernel, &mut user) != 0 {
-            let total = kernel.as_100ns() + user.as_100ns();
-            let idle = idle.as_100ns();
-            if total > 0 {
-                100.0 * (1.0 - idle as f64 / total as f64) as f32
+        use std::sync::Mutex;
+        static PREV_CPU: Mutex<Option<(u64, u64)>> = Mutex::new(None);
+
+        let read_times = || -> Option<(u64, u64)> {
+            let mut idle = FILETIME { dw_low_date_time: 0, dw_high_date_time: 0 };
+            let mut kernel = FILETIME { dw_low_date_time: 0, dw_high_date_time: 0 };
+            let mut user = FILETIME { dw_low_date_time: 0, dw_high_date_time: 0 };
+            if GetSystemTimes(&mut idle, &mut kernel, &mut user) != 0 {
+                Some((idle.as_100ns(), kernel.as_100ns() + user.as_100ns()))
+            } else {
+                None
+            }
+        };
+
+        let cpu = if let Some((idle_now, total_now)) = read_times() {
+            let mut guard = PREV_CPU.lock().ok();
+            let prev = guard.as_deref().copied().flatten();
+            let (idle_prev, total_prev, idle_cur, total_cur) = if let Some((pi, pt)) = prev {
+                if total_now > pt {
+                    (pi, pt, idle_now, total_now)
+                } else {
+                    std::thread::sleep(std::time::Duration::from_millis(60));
+                    let (i2, t2) = read_times().unwrap_or((idle_now, total_now));
+                    (idle_now, total_now, i2, t2)
+                }
+            } else {
+                // First call (e.g. one-shot CLI/MCP): take a real 60ms delta instead of boot-time average!
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                let (i2, t2) = read_times().unwrap_or((idle_now, total_now));
+                (idle_now, total_now, i2, t2)
+            };
+            if let Some(ref mut g) = guard {
+                **g = Some((idle_cur, total_cur));
+            }
+            let d_total = total_cur.saturating_sub(total_prev);
+            let d_idle = idle_cur.saturating_sub(idle_prev);
+            if d_total > 0 {
+                (100.0 * (1.0 - d_idle as f64 / d_total as f64) as f32).clamp(0.0, 100.0)
             } else {
                 0.0
             }

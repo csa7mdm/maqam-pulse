@@ -8,9 +8,9 @@
 
 use core_telemetry::PlatformTelemetryProvider;
 use device_graph::{
-    clean_temp_safe, format_wanis_companion_card, full_diagnostic, kill_user_process, net_pulse,
-    network_doctor, port_audit, storage_doctor, top_processes, DeviceGraph,
-    WindowsTelemetryProvider,
+    bluetooth_bridge_status, clean_temp_safe, format_wanis_companion_card, full_diagnostic,
+    kill_user_process, net_pulse, network_doctor, port_audit, storage_doctor, top_processes,
+    DeviceGraph, WindowsTelemetryProvider,
 };
 use focus_audio::{PomodoroPhase, PomodoroTimer};
 use persona_engine::PersonaPack;
@@ -31,6 +31,7 @@ struct McpConfig {
     run_wanis_cli: bool,
     run_preview_trends_cli: bool,
     run_net_doctor_cli: bool,
+    run_bluetooth_cli: bool,
     device_name: Option<String>,
     persona_id: String,
     packs_root: Option<PathBuf>,
@@ -67,6 +68,7 @@ fn parse_args() -> McpConfig {
         run_wanis_cli: false,
         run_preview_trends_cli: false,
         run_net_doctor_cli: false,
+        run_bluetooth_cli: false,
         device_name: env::var("MAQAM_DEVICE_NAME").ok(),
         persona_id: "egyptian-zen".to_string(),
         packs_root: Some(PathBuf::from("packs")),
@@ -88,6 +90,7 @@ fn parse_args() -> McpConfig {
             "--wanis" => cfg.run_wanis_cli = true,
             "--preview-trends" => cfg.run_preview_trends_cli = true,
             "--net-doctor" => cfg.run_net_doctor_cli = true,
+            "--bluetooth" => cfg.run_bluetooth_cli = true,
             "--device-name" if i + 1 < args.len() => {
                 i += 1;
                 cfg.device_name = Some(args[i].clone());
@@ -141,6 +144,11 @@ fn main() {
     if cfg.run_net_doctor_cli {
         record_interaction("cli_net_doctor");
         println!("{}", format_network_doctor_json());
+        return;
+    }
+    if cfg.run_bluetooth_cli {
+        record_interaction("cli_bluetooth");
+        println!("{}", format_bluetooth_bridge_json());
         return;
     }
 
@@ -266,6 +274,102 @@ fn build_glass_box_trends_preview() -> String {
         issue_buckets.join(","),
         summary
     )
+}
+
+fn format_bluetooth_bridge_json() -> String {
+    let b = bluetooth_bridge_status();
+    let peers: Vec<String> = b
+        .paired_devices
+        .iter()
+        .map(|p| {
+            format!(
+                r#"{{"name":"{}","connected":{},"authenticated":{},"remembered":{}}}"#,
+                json_escape(&p.name),
+                p.connected,
+                p.authenticated,
+                p.remembered
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"radio_present":{},"bridge_ready":{},"paired_count":{},"paired_devices":[{}],"summary_en":"{}","summary_ar":"{}"}}"#,
+        b.radio_present,
+        b.bridge_ready,
+        b.paired_devices.len(),
+        peers.join(","),
+        json_escape(&b.summary_en),
+        json_escape(&b.summary_ar)
+    )
+}
+
+fn profile_path() -> PathBuf {
+    let base = env::var("LOCALAPPDATA")
+        .or_else(|_| env::var("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| env::temp_dir());
+    let dir = base.join("zen-pulse");
+    let _ = fs::create_dir_all(&dir);
+    dir.join("profile.json")
+}
+
+fn cards_path() -> PathBuf {
+    let base = env::var("LOCALAPPDATA")
+        .or_else(|_| env::var("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| env::temp_dir());
+    let dir = base.join("zen-pulse");
+    let _ = fs::create_dir_all(&dir);
+    dir.join("cards.jsonl")
+}
+
+fn read_profile_json() -> String {
+    fs::read_to_string(profile_path()).unwrap_or_else(|_| {
+        r#"{"optional":true,"signed_in":false,"handle":"guest","display_name":"Local User","ui_mode":"dev","theme_id":"nile-dusk","marketplace_creator":false}"#.to_string()
+    })
+}
+
+fn write_profile_json(handle: &str, display_name: &str, ui_mode: &str, theme_id: &str) -> String {
+    let json = format!(
+        r#"{{"optional":true,"signed_in":true,"handle":"{}","display_name":"{}","ui_mode":"{}","theme_id":"{}","marketplace_creator":true}}"#,
+        json_escape(handle),
+        json_escape(display_name),
+        json_escape(ui_mode),
+        json_escape(theme_id)
+    );
+    let _ = fs::write(profile_path(), &json);
+    json
+}
+
+fn list_card_world_json() -> String {
+    let content = fs::read_to_string(cards_path()).unwrap_or_default();
+    let lines: Vec<&str> = content
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with('{'))
+        .collect();
+    format!(r#"{{"count":{},"cards":[{}]}}"#, lines.len(), lines.join(","))
+}
+
+fn create_card_world_json(kind: &str, title: &str, creator: &str, note: &str) -> String {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let card = format!(
+        r#"{{"id":"card_{ts}","kind":"{}","title":"{}","creator":"{}","note":"{}","status":"pending_consent","created_at":{ts}}}"#,
+        json_escape(kind),
+        json_escape(title),
+        json_escape(creator),
+        json_escape(note)
+    );
+    if let Ok(mut f) = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(cards_path())
+    {
+        let _ = writeln!(f, "{card}");
+    }
+    card
 }
 
 fn format_network_doctor_json() -> String {
@@ -447,7 +551,7 @@ fn handle_http_conn(mut stream: TcpStream, expected_token: &str, state: &Arc<Mut
             &mut stream,
             "200 OK",
             &format!(
-                r#"{{"ok":true,"service":"maqam-pulse-mcp","version":"0.9.0","mcp_endpoint":"/mcp","mcp_spec":"2025-06-18","hardened":true,"device":{{"id":"local","label":"{}","role":"{}","os":"{}"}}}}"#,
+                r#"{{"ok":true,"service":"maqam-pulse-mcp","version":"1.0.0","mcp_endpoint":"/mcp","mcp_spec":"2025-06-18","hardened":true,"device":{{"id":"local","label":"{}","role":"{}","os":"{}"}}}}"#,
                 json_escape(&lbl),
                 json_escape(&role),
                 std::env::consts::OS
@@ -503,7 +607,7 @@ fn handle_jsonrpc(raw: &str, state: &Arc<Mutex<ServerState>>) -> Option<String> 
                 .map(|s| (s.local_label.clone(), s.local_role.clone()))
                 .unwrap_or_else(|_| ("My-PC".to_string(), "dev".to_string()));
             format!(
-                r#"{{"protocolVersion":"2025-06-18","capabilities":{{"tools":{{"listChanged":false}},"resources":{{"subscribe":false,"listChanged":false}},"prompts":{{"listChanged":false}}}},"serverInfo":{{"name":"maqam-pulse-mcp","version":"0.9.0"}},"_meta":{{"mcpSpec":"2.0-compatible","cacheScope":"local","ttlMs":5000,"device":{{"id":"local","label":"{}","role":"{}","os":"{}"}}}}}}"#,
+                r#"{{"protocolVersion":"2025-06-18","capabilities":{{"tools":{{"listChanged":false}},"resources":{{"subscribe":false,"listChanged":false}},"prompts":{{"listChanged":false}}}},"serverInfo":{{"name":"maqam-pulse-mcp","version":"1.0.0"}},"_meta":{{"mcpSpec":"2.0-compatible","cacheScope":"local","ttlMs":5000,"device":{{"id":"local","label":"{}","role":"{}","os":"{}"}}}}}}"#,
                 json_escape(&lbl),
                 json_escape(&role),
                 std::env::consts::OS
@@ -717,6 +821,11 @@ fn build_tools_list(allow_actions: bool) -> String {
         r#"{"name":"port_audit","description":"Instant (<3ms) Win32 TCP listening port table with owning PID and process name (solves port-in-use).","inputSchema":{"type":"object","properties":{"port":{"type":"integer"}}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"_meta":{"ttlMs":2000,"cacheScope":"local"}}"#,
         r#"{"name":"net_pulse","description":"Fast local internet + DNS reachability and latency check (answers: is Wi-Fi down or just a site?).","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":true},"_meta":{"ttlMs":5000,"cacheScope":"local"}}"#,
         r#"{"name":"network_doctor","description":"Deep pure-Rust Network Doctor: separates Router/Wi-Fi vs ISP vs DNS failures, gives simplest EN/AR fix, and generates an offline MAQAM-RESCUE code even when internet is down.","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":true},"_meta":{"ttlMs":5000,"cacheScope":"local"}}"#,
+        r#"{"name":"bluetooth_bridge_status","description":"Scan local Bluetooth radio and paired phones (Win32 native, <5ms) for Wanis Offline Rescue Bridge readiness when home Wi-Fi/Router is down.","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"_meta":{"ttlMs":10000,"cacheScope":"local"}}"#,
+        r#"{"name":"profile_get","description":"Read optional local user profile (works 100% without account; stores preferred UI mode dev|wanis_senior, theme, and optional @handle for Marketplace attribution).","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}"#,
+        r#"{"name":"profile_set","description":"Set optional local user profile (@handle, display_name, ui_mode: dev|wanis_senior, theme_id) for personalized views and Marketplace creator attribution.","inputSchema":{"type":"object","properties":{"handle":{"type":"string"},"display_name":{"type":"string"},"ui_mode":{"type":"string","default":"dev"},"theme_id":{"type":"string","default":"nile-dusk"}},"required":["handle"]},"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}"#,
+        r#"{"name":"card_world_list","description":"List Card World consent & marketplace cards (help invites, shared themes, and co-creation approvals).","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}"#,
+        r#"{"name":"card_world_create","description":"Create a friendly Card World consent card (kind: help_request|marketplace_pack, title, creator, note) for clear human acceptance.","inputSchema":{"type":"object","properties":{"kind":{"type":"string","default":"help_request"},"title":{"type":"string"},"creator":{"type":"string"},"note":{"type":"string"}},"required":["title"]},"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":false,"openWorldHint":false}}"#,
         r#"{"name":"device_graph","description":"Live connected displays, USB/HID inputs, and storage volumes.","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"_meta":{"ttlMs":10000,"cacheScope":"local"}}"#,
         r#"{"name":"storage_doctor","description":"Drive fill percentages and read-only %TEMP% reclaimable space estimate.","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"_meta":{"ttlMs":30000,"cacheScope":"local"}}"#,
         r#"{"name":"focus_session","description":"Control or inspect Maqam Pulse Pomodoro focus timer (action: status|start|pause|stop, minutes, soundscape).","inputSchema":{"type":"object","properties":{"action":{"type":"string"},"minutes":{"type":"integer"},"soundscape":{"type":"string"}}},"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":false,"openWorldHint":false}}"#,
@@ -736,6 +845,23 @@ fn dispatch_tool(name: &str, raw_req: &str, state: &Arc<Mutex<ServerState>>) -> 
     match name {
         "full_diagnostic" => format_full_diagnostic_json(),
         "network_doctor" => format_network_doctor_json(),
+        "bluetooth_bridge_status" => format_bluetooth_bridge_json(),
+        "profile_get" => read_profile_json(),
+        "profile_set" => {
+            let handle = json_get_string(raw_req, "handle").unwrap_or_else(|| "creator".to_string());
+            let display = json_get_string(raw_req, "display_name").unwrap_or_else(|| handle.clone());
+            let ui_mode = json_get_string(raw_req, "ui_mode").unwrap_or_else(|| "dev".to_string());
+            let theme_id = json_get_string(raw_req, "theme_id").unwrap_or_else(|| "nile-dusk".to_string());
+            write_profile_json(&handle, &display, &ui_mode, &theme_id)
+        }
+        "card_world_list" => list_card_world_json(),
+        "card_world_create" => {
+            let kind = json_get_string(raw_req, "kind").unwrap_or_else(|| "help_request".to_string());
+            let title = json_get_string(raw_req, "title").unwrap_or_else(|| "Wanis Help Card".to_string());
+            let creator = json_get_string(raw_req, "creator").unwrap_or_else(|| "guest".to_string());
+            let note = json_get_string(raw_req, "note").unwrap_or_default();
+            create_card_world_json(&kind, &title, &creator, &note)
+        }
         "fleet_devices" => format_fleet_devices_json(state),
         "fleet_register" => {
             let id = json_get_string(raw_req, "device_id").unwrap_or_else(|| "local".to_string());
@@ -1109,7 +1235,7 @@ mod tests {
         }));
         let init = handle_jsonrpc(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#, &state).unwrap();
         assert!(init.contains("maqam-pulse-mcp"));
-        assert!(init.contains("0.9.0"));
+        assert!(init.contains("1.0.0"));
         assert!(init.contains("2.0-compatible"));
         assert!(init.contains("Founder-PC"));
 
