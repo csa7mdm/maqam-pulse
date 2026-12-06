@@ -5,6 +5,7 @@
 
 use core_telemetry::{DriveHealth, PlatformTelemetryProvider};
 use crate::WindowsTelemetryProvider;
+#[cfg(windows)]
 use std::collections::HashMap;
 use std::env;
 use std::fs;
@@ -235,6 +236,7 @@ pub fn full_diagnostic() -> FullDiagnosticReport {
 }
 
 /// Protected system processes that guarded actions must NEVER terminate.
+#[cfg(windows)]
 const PROTECTED_PROCESSES: &[&str] = &[
     "system",
     "idle",
@@ -459,7 +461,8 @@ pub fn kill_user_process(_pid: u32, _confirm_name: &str, dry_run: bool) -> Actio
 #[cfg(windows)]
 mod win32_diag {
     use super::{ListeningPort, ProcessInfo};
-    use std::collections::HashMap;
+    #[cfg(windows)]
+use std::collections::HashMap;
     use std::ffi::c_void;
     use std::mem;
 

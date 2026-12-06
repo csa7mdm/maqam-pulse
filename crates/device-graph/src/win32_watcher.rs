@@ -26,7 +26,9 @@ struct Hwnd;
 /// Background watcher for OS device events.
 pub struct DeviceEventWatcher {
     _thread_id: std::thread::ThreadId,
+    #[allow(dead_code)]
     join_handle: Option<std::thread::JoinHandle<std::thread::ThreadId>>,
+    #[allow(dead_code)]
     hwnd: std::sync::Arc<std::sync::Mutex<Option<Hwnd>>>,
     receiver: mpsc::Receiver<DeviceEvent>,
 }

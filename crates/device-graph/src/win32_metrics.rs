@@ -6,7 +6,9 @@
 //! non-Windows stub and `enumerate_connected_devices() -> Vec<DeviceNode>`.
 
 use core_telemetry::{FastMetrics, PlatformTelemetryProvider, StorageMetrics, ThermalMetrics};
-use crate::graph::{DeviceKind, DeviceNode};
+#[cfg(windows)]
+use crate::graph::DeviceKind;
+use crate::graph::DeviceNode;
 
 /// Windows telemetry provider backed by raw Win32 FFI.
 pub struct WindowsTelemetryProvider;
