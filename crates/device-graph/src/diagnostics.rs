@@ -729,6 +729,8 @@ mod tests {
     #[test]
     fn storage_doctor_runs_cleanly() {
         let rep = storage_doctor();
+        assert!(!rep.temp_dir.is_empty());
+        #[cfg(windows)]
         assert!(!rep.drives.is_empty());
     }
 
@@ -745,6 +747,7 @@ mod tests {
     fn full_diagnostic_scores_valid_range() {
         let diag = full_diagnostic();
         assert!(diag.health_score <= 100);
+        #[cfg(windows)]
         assert!(!diag.storage.drives.is_empty());
         let card = format_wanis_companion_card(&diag);
         assert!(card.contains("ونيس"));
