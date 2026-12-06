@@ -19,6 +19,7 @@ Copy-Item "target\release\zen-pulse.exe" "$portDir\" -Force
 Copy-Item "target\release\zen-pulse-mcp.exe" "$portDir\" -Force
 Copy-Item "packs" "$portDir\packs" -Recurse -Force
 Copy-Item "studio" "$portDir\studio" -Recurse -Force
+Copy-Item "assets" "$portDir\assets" -Recurse -Force
 Copy-Item "LICENSE" "$portDir\LICENSE" -Force
 [IO.File]::WriteAllText("$portDir\README-PORTABLE.txt", @"
 Zen Pulse $Version (Portable Edition — Zero Install, Zero Electron)

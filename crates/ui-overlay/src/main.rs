@@ -240,6 +240,7 @@ mod win32_overlay {
     const NIF_MESSAGE: u32 = 0x0000_0001;
     const NIF_ICON: u32 = 0x0000_0002;
     const NIF_TIP: u32 = 0x0000_0004;
+    const SW_HIDE: i32 = 0;
     const SW_SHOWNORMAL: i32 = 1;
     const IDI_APPLICATION: usize = 32512;
 
@@ -432,6 +433,8 @@ mod win32_overlay {
         fn SendMessageW(hwnd: HWND, msg: u32, w_param: WPARAM, l_param: LPARAM) -> LRESULT;
         fn GetCursorPos(lp_point: *mut POINT) -> BOOL;
         fn SetForegroundWindow(hwnd: HWND) -> BOOL;
+        fn ShowWindow(hwnd: HWND, n_cmd_show: i32) -> BOOL;
+        fn IsWindowVisible(hwnd: HWND) -> BOOL;
         fn CreatePopupMenu() -> HMENU;
         fn AppendMenuW(hmenu: HMENU, u_flags: u32, u_id_new_item: usize, lp_new_item: *const u16) -> BOOL;
         fn TrackPopupMenu(
@@ -588,6 +591,16 @@ mod win32_overlay {
         ));
     }
 
+    unsafe fn load_app_icon() -> HICON {
+        let hinst = GetModuleHandleW(ptr::null());
+        let custom = LoadIconW(hinst, std::ptr::without_provenance::<u16>(1));
+        if !custom.is_null() {
+            custom
+        } else {
+            LoadIconW(ptr::null_mut(), IDI_APPLICATION as *const u16)
+        }
+    }
+
     unsafe fn add_tray_icon(hwnd: HWND) {
         let mut nid: NOTIFYICONDATAW = mem::zeroed();
         nid.cb_size = mem::size_of::<NOTIFYICONDATAW>() as u32;
@@ -595,8 +608,8 @@ mod win32_overlay {
         nid.u_id = 1;
         nid.u_flags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         nid.u_callback_message = WM_TRAYICON;
-        nid.h_icon = LoadIconW(ptr::null_mut(), IDI_APPLICATION as *const u16);
-        let tip = "Zen Pulse — Calm Health, Focus & MCP (Right-click for Menu)";
+        nid.h_icon = load_app_icon();
+        let tip = "Zen Pulse by Maqam — Click to Show/Pin, Right-Click for Menu";
         for (i, ch) in tip.encode_utf16().take(127).enumerate() {
             nid.sz_tip[i] = ch;
         }
@@ -1434,7 +1447,8 @@ mod win32_overlay {
                         .unwrap_or(false)
                 });
                 if is_close_x {
-                    let _ = DestroyWindow(hwnd);
+                    // OS-standard widget UX: `×` hides cleanly to System Tray (1 click restores it!)
+                    let _ = ShowWindow(hwnd, SW_HIDE);
                     return 0;
                 }
                 let is_button_row = STATE.with(|c| {
@@ -1572,11 +1586,20 @@ mod win32_overlay {
                 if ev == WM_RBUTTONUP {
                     show_context_menu(hwnd);
                 } else if ev == WM_LBUTTONUP {
+                    let was_hidden = IsWindowVisible(hwnd) == 0;
+                    if was_hidden {
+                        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+                    }
                     STATE.with(|cell| {
                         if let Some(s) = cell.borrow_mut().as_mut() {
                             capture_current_pos(hwnd, s);
-                            s.pinned_expanded = !s.pinned_expanded;
-                            s.expanded = s.pinned_expanded;
+                            if was_hidden {
+                                s.pinned_expanded = true;
+                                s.expanded = true;
+                            } else {
+                                s.pinned_expanded = !s.pinned_expanded;
+                                s.expanded = s.pinned_expanded;
+                            }
                             sync_quiet_fade(hwnd, s);
                             apply_window_geometry(hwnd, s);
                         }
@@ -1633,7 +1656,7 @@ mod win32_overlay {
                 cb_cls_extra: 0,
                 cb_wnd_extra: 0,
                 h_instance: hinst,
-                h_icon: ptr::null_mut(),
+                h_icon: load_app_icon(),
                 h_cursor: LoadCursorW(ptr::null_mut(), 32512 as *const u16),
                 hbr_background: ptr::null_mut(),
                 lpsz_menu_name: ptr::null(),

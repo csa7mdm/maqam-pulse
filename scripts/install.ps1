@@ -9,6 +9,11 @@ if (-not (Test-Path "$src\zen-pulse.exe")) {
 }
 $repoRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 
+# Gracefully close any running older instance before upgrading files
+Stop-Process -Name "zen-pulse" -Force -ErrorAction SilentlyContinue
+Stop-Process -Name "zen-pulse-mcp" -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 300
+
 New-Item -ItemType Directory -Force $InstallDir | Out-Null
 Copy-Item "$src\zen-pulse.exe" "$InstallDir\zen-pulse.exe" -Force
 if (Test-Path "$src\zen-pulse-mcp.exe") {
@@ -17,10 +22,13 @@ if (Test-Path "$src\zen-pulse-mcp.exe") {
 
 $packsSrc = if (Test-Path "$src\packs") { "$src\packs" } else { "$repoRoot\packs" }
 $studioSrc = if (Test-Path "$src\studio") { "$src\studio" } else { "$repoRoot\studio" }
+$assetsSrc = if (Test-Path "$src\assets") { "$src\assets" } else { "$repoRoot\assets" }
 if (Test-Path $packsSrc) { Copy-Item $packsSrc "$InstallDir\packs" -Recurse -Force }
 if (Test-Path $studioSrc) { Copy-Item $studioSrc "$InstallDir\studio" -Recurse -Force }
+if (Test-Path $assetsSrc) { Copy-Item $assetsSrc "$InstallDir\assets" -Recurse -Force }
 
-# Start Menu shortcuts
+# Start Menu + Desktop shortcuts with official Maqam Zen Pulse icon
+$ico = "$InstallDir\assets\zen-pulse.ico"
 $smDir = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Zen Pulse"
 New-Item -ItemType Directory -Force $smDir | Out-Null
 $ws = New-Object -ComObject WScript.Shell
@@ -28,14 +36,26 @@ $ws = New-Object -ComObject WScript.Shell
 $sc1 = $ws.CreateShortcut("$smDir\Zen Pulse.lnk")
 $sc1.TargetPath = "$InstallDir\zen-pulse.exe"
 $sc1.WorkingDirectory = $InstallDir
-$sc1.Description = "Zen Pulse — Calm System Health & Focus Overlay"
+if (Test-Path $ico) { $sc1.IconLocation = $ico }
+$sc1.Description = "Zen Pulse by Maqam — Calm System Health & Focus Overlay"
 $sc1.Save()
 
 $sc2 = $ws.CreateShortcut("$smDir\Zen Pulse Studio.lnk")
 $sc2.TargetPath = "$InstallDir\studio\index.html"
 $sc2.WorkingDirectory = $InstallDir
+if (Test-Path $ico) { $sc2.IconLocation = $ico }
 $sc2.Description = "Zen Pulse Theme & Magnetic Charm Studio"
 $sc2.Save()
+
+$deskPath = [Environment]::GetFolderPath("Desktop")
+if ($deskPath) {
+    $scDesk = $ws.CreateShortcut("$deskPath\Zen Pulse.lnk")
+    $scDesk.TargetPath = "$InstallDir\zen-pulse.exe"
+    $scDesk.WorkingDirectory = $InstallDir
+    if (Test-Path $ico) { $scDesk.IconLocation = $ico }
+    $scDesk.Description = "Zen Pulse by Maqam"
+    $scDesk.Save()
+}
 
 # Add to user PATH (idempotent)
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")

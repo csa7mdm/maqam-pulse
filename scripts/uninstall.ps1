@@ -7,6 +7,8 @@ Stop-Process -Name "zen-pulse-mcp" -Force -ErrorAction SilentlyContinue
 
 Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "ZenPulse" -ErrorAction SilentlyContinue
 Remove-Item "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Zen Pulse" -Recurse -Force -ErrorAction SilentlyContinue
+$deskLnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "Zen Pulse.lnk"
+Remove-Item $deskLnk -Force -ErrorAction SilentlyContinue
 
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
 if ($userPath) {
