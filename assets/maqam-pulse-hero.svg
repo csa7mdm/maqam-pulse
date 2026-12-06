@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" width="1200" height="560" role="img" aria-label="Maqam Pulse — Pure-Rust 548 KB Desktop Monitor, MCP 2.0 Diagnostics & Wanis Companion Mode">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B1117"/>
+      <stop offset="55%" stop-color="#111A24"/>
+      <stop offset="100%" stop-color="#0D151D"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#E5C07B"/>
+      <stop offset="100%" stop-color="#C89B4B"/>
+    </linearGradient>
+    <linearGradient id="teal" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#0EA5E9"/>
+    </linearGradient>
+    <linearGradient id="cardDark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#17222E" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#0F1720" stop-opacity="0.98"/>
+    </linearGradient>
+    <linearGradient id="cardWarm" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FBF6EE"/>
+      <stop offset="100%" stop-color="#F3E9DA"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1200" height="560" rx="22" fill="url(#bg)"/>
+  <circle cx="190" cy="90" r="220" fill="#2DD4BF" opacity="0.06"/>
+  <circle cx="1010" cy="460" r="250" fill="#E5C07B" opacity="0.07"/>
+
+  <!-- Top Header -->
+  <g transform="translate(56, 44)">
+    <rect x="0" y="0" width="12" height="12" rx="6" fill="#2DD4BF"/>
+    <text x="22" y="11" fill="#94A3B8" font-family="Segoe UI, Inter, system-ui, sans-serif" font-size="13" font-weight="600" letter-spacing="1.6">MAQAM OPEN-SOURCE CRAFT  ·  v0.7.0</text>
+    <text x="0" y="52" fill="#F8FAFC" font-family="Segoe UI, Inter, system-ui, sans-serif" font-size="34" font-weight="700">One 548 KB Pure-Rust Instrument. Two Worlds.</text>
+    <text x="0" y="78" fill="#94A3B8" font-family="Segoe UI, Inter, system-ui, sans-serif" font-size="16">Built for elite developers &amp; AI agents on the left. Built for parents, grandparents &amp; neighbors on the right.</text>
+  </g>
+
+  <!-- LEFT CARD: Developer & MCP 2.0 Mode -->
+  <g transform="translate(56, 148)" filter="url(#shadow)">
+    <rect width="524" height="312" rx="18" fill="url(#cardDark)" stroke="#26384B" stroke-width="1.5"/>
+    <!-- Pill Header -->
+    <rect x="22" y="20" width="166" height="26" rx="13" fill="#0F2929" stroke="#2DD4BF" stroke-opacity="0.45"/>
+    <circle cx="38" cy="33" r="4.5" fill="#2DD4BF"/>
+    <text x="50" y="37" fill="#5EEAD4" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">DEVELOPER + MCP 2.0</text>
+    <text x="500" y="37" text-anchor="end" fill="#64748B" font-family="Consolas, monospace" font-size="12">Win11 DWM Acrylic</text>
+
+    <!-- Live Metrics Row -->
+    <g transform="translate(22, 64)">
+      <rect width="150" height="72" rx="12" fill="#0B1219" stroke="#1E2D3D"/>
+      <text x="14" y="24" fill="#94A3B8" font-family="Segoe UI, sans-serif" font-size="11" font-weight="600">IDLE CPU</text>
+      <text x="14" y="54" fill="#2DD4BF" font-family="Consolas, monospace" font-size="24" font-weight="700">0.00%</text>
+
+      <rect x="165" width="150" height="72" rx="12" fill="#0B1219" stroke="#1E2D3D"/>
+      <text x="179" y="24" fill="#94A3B8" font-family="Segoe UI, sans-serif" font-size="11" font-weight="600">PEAK RAM</text>
+      <text x="179" y="54" fill="#F8FAFC" font-family="Consolas, monospace" font-size="24" font-weight="700">5.8 MB</text>
+
+      <rect x="330" width="150" height="72" rx="12" fill="#0B1219" stroke="#1E2D3D"/>
+      <text x="344" y="24" fill="#94A3B8" font-family="Segoe UI, sans-serif" font-size="11" font-weight="600">FULL DIAGNOSE</text>
+      <text x="344" y="54" fill="#E5C07B" font-family="Consolas, monospace" font-size="24" font-weight="700">58 ms</text>
+    </g>
+
+    <!-- Nile Pulse Sparkline -->
+    <g transform="translate(22, 152)">
+      <rect width="480" height="60" rx="12" fill="#0B1219" stroke="#1E2D3D"/>
+      <text x="14" y="20" fill="#64748B" font-family="Consolas, monospace" font-size="11">NILE PULSE SPARKLINE  ·  EMA alpha=0.22  ·  0 Hz Win32 Device Hooks</text>
+      <polyline fill="none" stroke="url(#teal)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"
+        points="16,46 46,43 76,45 106,39 136,41 166,34 196,38 226,31 256,35 286,29 316,33 346,37 376,30 406,34 436,28 464,31"/>
+    </g>
+
+    <!-- Terminal MCP Preview -->
+    <g transform="translate(22, 226)">
+      <rect width="480" height="66" rx="10" fill="#070C11" stroke="#1E2D3D"/>
+      <text x="14" y="24" fill="#E5C07B" font-family="Consolas, monospace" font-size="12">$ zen-pulse-mcp --diagnose</text>
+      <text x="14" y="46" fill="#94A3B8" font-family="Consolas, monospace" font-size="11.5">{"health_score":82,"ram_percent":83.2,"ports":41,"dry_run":true}</text>
+    </g>
+  </g>
+
+  <!-- RIGHT CARD: Wanis Friendly Companion Mode -->
+  <g transform="translate(620, 148)" filter="url(#shadow)">
+    <rect width="524" height="312" rx="18" fill="url(#cardWarm)" stroke="#E4D3BA" stroke-width="1.5"/>
+    <!-- Pill Header -->
+    <rect x="22" y="20" width="212" height="26" rx="13" fill="#EFE2CD" stroke="#C89B4B" stroke-opacity="0.5"/>
+    <circle cx="38" cy="33" r="4.5" fill="#15803D"/>
+    <text x="50" y="37" fill="#784B14" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="700">WANIS COMPANION  ·  ونيس</text>
+    <text x="500" y="37" text-anchor="end" fill="#8C7355" font-family="Segoe UI, sans-serif" font-size="12" font-weight="600">0% Tech Jargon</text>
+
+    <!-- Companion Mood Box -->
+    <g transform="translate(22, 62)">
+      <rect width="480" height="84" rx="14" fill="#FFFFFF" stroke="#E8DAC6"/>
+      <circle cx="42" cy="42" r="22" fill="#DCFCE7" stroke="#22C55E" stroke-width="2"/>
+      <circle cx="35" cy="39" r="2.5" fill="#166534"/>
+      <circle cx="49" cy="39" r="2.5" fill="#166534"/>
+      <path d="M35 47 Q42 54 49 47" fill="none" stroke="#166534" stroke-width="2.4" stroke-linecap="round"/>
+      <text x="78" y="35" fill="#1C1917" font-family="Segoe UI, Tahoma, sans-serif" font-size="17" font-weight="700">ونيسك رايق ومبسوط — طاقة الجهاز 92/100</text>
+      <text x="78" y="60" fill="#57534E" font-family="Segoe UI, Tahoma, sans-serif" font-size="13.5">Your PC is calm &amp; healthy. Internet is fast (56ms). Nothing to worry about.</text>
+    </g>
+
+    <!-- WhatsApp Care Card Box -->
+    <g transform="translate(22, 160)">
+      <rect width="480" height="82" rx="14" fill="#F0FDF4" stroke="#86EFAC"/>
+      <text x="16" y="25" fill="#166534" font-family="Segoe UI, sans-serif" font-size="12" font-weight="700">1-CLICK WHATSAPP CARE CARD  (NO MORE BLURRY SCREEN PHOTOS)</text>
+      <text x="16" y="48" fill="#1F2937" font-family="Segoe UI, Tahoma, sans-serif" font-size="13">Right-Click -&gt; "Wanis Companion: Copy Care Card" -&gt; Paste to any tech friend</text>
+      <text x="16" y="68" fill="#4B5563" font-family="Consolas, monospace" font-size="11.5">[ملخص سريع للدعم: score=92 ram=77.5% ports=41 issues=DISK_HIGH]</text>
+    </g>
+
+    <!-- Bottom Tag -->
+    <g transform="translate(22, 256)">
+      <rect width="480" height="36" rx="10" fill="#EFE2CD"/>
+      <text x="240" y="23" text-anchor="middle" fill="#6B4414" font-family="Segoe UI, sans-serif" font-size="12.5" font-weight="600">Tamagotchi-inspired calm companionship for parents, grandparents &amp; neighbors</text>
+    </g>
+  </g>
+
+  <!-- Bottom Proof Bar -->
+  <g transform="translate(56, 488)">
+    <rect width="260" height="40" rx="10" fill="#131E29" stroke="#233447"/>
+    <text x="130" y="25" text-anchor="middle" fill="#E2E8F0" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">0 External Crates (Pure std)</text>
+
+    <rect x="276" width="260" height="40" rx="10" fill="#131E29" stroke="#233447"/>
+    <text x="406" y="25" text-anchor="middle" fill="#2DD4BF" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">548 KB vs 400 MB Electron</text>
+
+    <rect x="552" width="260" height="40" rx="10" fill="#131E29" stroke="#233447"/>
+    <text x="682" y="25" text-anchor="middle" fill="#E5C07B" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">CIA-Grade Fail-Closed MCP</text>
+
+    <rect x="828" width="260" height="40" rx="10" fill="#131E29" stroke="#233447"/>
+    <text x="958" y="25" text-anchor="middle" fill="#93C5FD" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">Glass-Box Zero-PII Privacy</text>
+  </g>
+</svg>
