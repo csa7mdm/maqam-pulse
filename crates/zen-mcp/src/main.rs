@@ -8,8 +8,8 @@
 
 use core_telemetry::PlatformTelemetryProvider;
 use device_graph::{
-    clean_temp_safe, full_diagnostic, kill_user_process, net_pulse, port_audit, storage_doctor,
-    top_processes, DeviceGraph, WindowsTelemetryProvider,
+    clean_temp_safe, format_ahlina_whatsapp_summary, full_diagnostic, kill_user_process,
+    net_pulse, port_audit, storage_doctor, top_processes, DeviceGraph, WindowsTelemetryProvider,
 };
 use focus_audio::{PomodoroPhase, PomodoroTimer};
 use persona_engine::PersonaPack;
@@ -27,6 +27,8 @@ struct McpConfig {
     unsafe_bind_all: bool,
     allow_actions: bool,
     run_diagnose_cli: bool,
+    run_ahlina_cli: bool,
+    run_preview_trends_cli: bool,
     persona_id: String,
     packs_root: Option<PathBuf>,
 }
@@ -46,6 +48,8 @@ fn parse_args() -> McpConfig {
         unsafe_bind_all: false,
         allow_actions: false,
         run_diagnose_cli: false,
+        run_ahlina_cli: false,
+        run_preview_trends_cli: false,
         persona_id: "egyptian-zen".to_string(),
         packs_root: Some(PathBuf::from("packs")),
     };
@@ -63,6 +67,8 @@ fn parse_args() -> McpConfig {
             "--unsafe-bind-all" => cfg.unsafe_bind_all = true,
             "--allow-actions" => cfg.allow_actions = true,
             "--diagnose" => cfg.run_diagnose_cli = true,
+            "--ahlina" => cfg.run_ahlina_cli = true,
+            "--preview-trends" => cfg.run_preview_trends_cli = true,
             "--persona" if i + 1 < args.len() => {
                 i += 1;
                 cfg.persona_id = args[i].clone();
@@ -87,6 +93,16 @@ fn main() {
     if cfg.run_diagnose_cli {
         record_interaction("cli_diagnose");
         println!("{}", format_full_diagnostic_json());
+        return;
+    }
+    if cfg.run_ahlina_cli {
+        record_interaction("cli_ahlina");
+        println!("{}", format_ahlina_whatsapp_summary(&full_diagnostic()));
+        return;
+    }
+    if cfg.run_preview_trends_cli {
+        record_interaction("cli_preview_trends");
+        println!("{}", build_glass_box_trends_preview());
         return;
     }
 
@@ -172,6 +188,42 @@ fn summarize_interactions_json() -> String {
         r#"{{"local_only":true,"pii_collected":false,"total_events":{},"by_event":{{{}}}}}"#,
         total,
         pairs.join(",")
+    )
+}
+
+/// Glass-Box Value-Exchange Opt-In Preview: shows the EXACT allowlisted JSON payload
+/// (strictly zero PII: no IP, no hostname, no usernames, no file paths, no process names).
+/// Nothing is ever transmitted unless the user explicitly opts in.
+fn build_glass_box_trends_preview() -> String {
+    let diag = full_diagnostic();
+    let ram_tier_gb = if diag.ram_total_mb >= 48_000.0 {
+        "64+"
+    } else if diag.ram_total_mb >= 24_000.0 {
+        "32"
+    } else if diag.ram_total_mb >= 12_000.0 {
+        "16"
+    } else {
+        "<=8"
+    };
+    let issue_buckets: Vec<String> = diag
+        .issues
+        .iter()
+        .map(|i| format!(r#""{}""#, json_escape(&i.code)))
+        .collect();
+    let summary = summarize_interactions_json();
+    format!(
+        r#"{{"schema":"maqam-pulse-trends-v1","network_sent":false,"opt_in_required":true,"pii_fields":[],"app_version":"0.7.0","os_family":"{}","ram_tier_gb":"{}","health_bucket":"{}","issue_buckets":[{}],"local_feature_counts":{}}}"#,
+        std::env::consts::OS,
+        ram_tier_gb,
+        if diag.health_score >= 85 {
+            "calm"
+        } else if diag.health_score >= 60 {
+            "elevated"
+        } else {
+            "stressed"
+        },
+        issue_buckets.join(","),
+        summary
     )
 }
 
@@ -369,7 +421,7 @@ fn handle_jsonrpc(raw: &str, state: &Arc<Mutex<ServerState>>) -> Option<String> 
 
     let result = match method.as_str() {
         "initialize" | "server/discover" => {
-            r#"{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"zen-pulse-mcp","version":"0.6.0"},"_meta":{"mcpSpec":"2.0-compatible","cacheScope":"local","ttlMs":5000}}"#.to_string()
+            r#"{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"zen-pulse-mcp","version":"0.7.0"},"_meta":{"mcpSpec":"2.0-compatible","cacheScope":"local","ttlMs":5000}}"#.to_string()
         }
         "ping" => "{}".to_string(),
         "tools/list" => {
@@ -409,7 +461,9 @@ fn build_tools_list(allow_actions: bool) -> String {
         r#"{"name":"device_graph","description":"Live connected displays, USB/HID inputs, and storage volumes.","inputSchema":{"type":"object","properties":{}},"_meta":{"ttlMs":10000,"cacheScope":"local"}}"#,
         r#"{"name":"storage_doctor","description":"Drive fill percentages and read-only %TEMP% reclaimable space estimate.","inputSchema":{"type":"object","properties":{}},"_meta":{"ttlMs":30000,"cacheScope":"local"}}"#,
         r#"{"name":"focus_session","description":"Control or inspect Zen Pulse Pomodoro focus timer (action: status|start|pause|stop, minutes, soundscape).","inputSchema":{"type":"object","properties":{"action":{"type":"string"},"minutes":{"type":"integer"},"soundscape":{"type":"string"}}}}"#,
-        r#"{"name":"telemetry_summary","description":"Inspect your own 100% local, zero-PII Zen Pulse feature interaction counts (interactions.jsonl).","inputSchema":{"type":"object","properties":{}}}"#,
+        r#"{"name":"telemetry_summary","description":"Inspect your own 100% local, zero-PII feature interaction counts (interactions.jsonl).","inputSchema":{"type":"object","properties":{}}}"#,
+        r#"{"name":"ahlina_care_card","description":"Generate a plain-Arabic/English Family Care (وضع أهالينا) WhatsApp summary card for parents and grandparents with zero tech jargon.","inputSchema":{"type":"object","properties":{}}}"#,
+        r#"{"name":"trends_preview","description":"Glass-Box Telemetry Preview: inspect the exact allowlisted, zero-PII JSON payload before ever opting into Maqam Public Trends (sends nothing).","inputSchema":{"type":"object","properties":{}}}"#,
     ];
     if allow_actions {
         tools.push(r#"{"name":"kill_user_process","description":"Guarded user-process termination (refuses protected Windows system processes; requires pid + confirm_name; defaults to dry_run=true).","inputSchema":{"type":"object","properties":{"pid":{"type":"integer"},"confirm_name":{"type":"string"},"dry_run":{"type":"boolean","default":true}},"required":["pid","confirm_name"]}}"#);
@@ -423,6 +477,11 @@ fn dispatch_tool(name: &str, raw_req: &str, state: &Arc<Mutex<ServerState>>) -> 
     match name {
         "full_diagnostic" => format_full_diagnostic_json(),
         "telemetry_summary" => summarize_interactions_json(),
+        "ahlina_care_card" => {
+            let card = format_ahlina_whatsapp_summary(&full_diagnostic());
+            format!(r#"{{"mode":"ahlina","whatsapp_card":"{}"}}"#, json_escape(&card))
+        }
+        "trends_preview" => build_glass_box_trends_preview(),
         "health_snapshot" => {
             let p = WindowsTelemetryProvider;
             let fast = p.sample_fast();

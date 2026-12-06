@@ -295,7 +295,11 @@ mod win32_overlay {
     const CMD_GUIDE: i32 = 402;
     const CMD_MCP_SETUP: i32 = 403;
     const CMD_HELP: i32 = 404;
+    const CMD_AHLINA_CARD: i32 = 405;
     const CMD_EXIT: i32 = 999;
+
+    const CF_UNICODETEXT: u32 = 13;
+    const GMEM_MOVEABLE: u32 = 0x0002;
 
     const TME_LEAVE: u32 = 0x0000_0002;
     const TRANSPARENT: i32 = 1;
@@ -480,6 +484,17 @@ mod win32_overlay {
             prc_rect: *const RECT,
         ) -> i32;
         fn DestroyMenu(hmenu: HMENU) -> BOOL;
+        fn OpenClipboard(hwnd_new_owner: HWND) -> BOOL;
+        fn EmptyClipboard() -> BOOL;
+        fn SetClipboardData(u_format: u32, h_mem: *mut c_void) -> *mut c_void;
+        fn CloseClipboard() -> BOOL;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalAlloc(u_flags: u32, dw_bytes: usize) -> *mut c_void;
+        fn GlobalLock(h_mem: *mut c_void) -> *mut c_void;
+        fn GlobalUnlock(h_mem: *mut c_void) -> BOOL;
     }
 
     #[link(name = "gdi32")]
@@ -637,6 +652,31 @@ mod win32_overlay {
         let out = dir.join("studio.html");
         let _ = fs::write(&out, EMBED_STUDIO_HTML);
         out
+    }
+
+    /// Native Win32 Unicode Clipboard copy (zero external crates, zero black cmd window).
+    fn copy_text_to_clipboard(hwnd: HWND, text: &str) -> bool {
+        let wide = to_wide(text);
+        let bytes = wide.len() * std::mem::size_of::<u16>();
+        unsafe {
+            if OpenClipboard(hwnd) == 0 {
+                return false;
+            }
+            let _ = EmptyClipboard();
+            let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+            if hmem.is_null() {
+                let _ = CloseClipboard();
+                return false;
+            }
+            let dst = GlobalLock(hmem);
+            if !dst.is_null() {
+                ptr::copy_nonoverlapping(wide.as_ptr() as *const u8, dst as *mut u8, bytes);
+                let _ = GlobalUnlock(hmem);
+                let _ = SetClipboardData(CF_UNICODETEXT, hmem);
+            }
+            let _ = CloseClipboard();
+            true
+        }
     }
 
     /// Native Win32 ShellExecuteW — ZERO black cmd window, opens directly in default browser!
@@ -1427,6 +1467,7 @@ mod win32_overlay {
         add(CMD_PERSONA_DATA, "Language: Numbers Only (Pure Data)");
         sep();
         add(CMD_STUDIO, "Open Theme & Charm Studio");
+        add(CMD_AHLINA_CARD, "Ahlina Family Card: Copy for WhatsApp (وضع أهالينا)");
         add(CMD_MCP_SETUP, "Connect AI / MCP (Claude, Antigravity, ChatGPT)");
         add(CMD_GUIDE, "Show Quick Guide Inside Card");
         add(CMD_HELP, "Help, Shortcuts & Support");
@@ -1493,6 +1534,18 @@ mod win32_overlay {
                     CMD_PERSONA_EG => { s.set_persona("egyptian-zen"); need_paint = true; }
                     CMD_PERSONA_KYOTO => { s.set_persona("kyoto-calm"); need_paint = true; }
                     CMD_PERSONA_DATA => { s.set_persona("pure-data"); need_paint = true; }
+                    CMD_AHLINA_CARD => {
+                        record_ui_interaction("ui_ahlina_card");
+                        let diag = device_graph::full_diagnostic();
+                        let card = device_graph::format_ahlina_whatsapp_summary(&diag);
+                        let copied = copy_text_to_clipboard(hwnd, &card);
+                        s.status_text = if copied {
+                            "تم نسخ كارت أهالينا! ابعته على واتساب".to_string()
+                        } else {
+                            "تعذر النسخ — جرّب تاني".to_string()
+                        };
+                        need_paint = true;
+                    }
                     CMD_GUIDE => {
                         capture_current_pos(hwnd, s);
                         s.pinned_expanded = true;

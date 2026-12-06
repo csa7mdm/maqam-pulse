@@ -656,6 +656,54 @@ mod win32_diag {
     }
 }
 
+/// Plain-language Family Care ("Ahlina / وضع أهالينا") summary card ready to paste
+/// into WhatsApp so parents/grandparents never need to send blurry phone photos of errors.
+pub fn format_ahlina_whatsapp_summary(d: &FullDiagnosticReport) -> String {
+    let mood_ar = if d.health_score >= 85 {
+        "الجهاز هادي وشغال زي الفل"
+    } else if d.health_score >= 60 {
+        "الجهاز تقيل شوية ومحتاج نريّحه"
+    } else {
+        "الجهاز مضغوط جامد دلوقتي"
+    };
+    let net_ar = match (d.net.internet_ok, d.net.latency_ms) {
+        (true, Some(ms)) => format!("النت شغال تمام (سرعة الاستجابة {ms}ms)"),
+        (true, None) => "النت شغال تمام".to_string(),
+        (false, _) => "النت فاصل عن الجهاز دلوقتي (راجع الراوتر أو الواي فاي)".to_string(),
+    };
+    let top_note = d
+        .top_processes
+        .first()
+        .map(|p| format!("أكتر برنامج واخد مساحة دلوقتي: {} ({:.0} MB)", p.name, p.rss_mb))
+        .unwrap_or_else(|| "مفيش برامج تقيلة دلوقتي".to_string());
+    let issue_codes: Vec<&str> = d.issues.iter().map(|i| i.code.as_str()).collect();
+    let codes_str = if issue_codes.is_empty() {
+        "NONE".to_string()
+    } else {
+        issue_codes.join(",")
+    };
+    format!(
+        "نبض مقام (وضع أهالينا) - صحة الجهاز: {}/100\n\
+         الحالة: {}\n\
+         {}\n\
+         الذاكرة (RAM): {:.0}% | المعالج (CPU): {:.0}%\n\
+         {}\n\
+         ملفات مؤقتة ينفع تتنضف بأمان: {:.1} MB\n\
+         [ملخص للدعم التقني: score={} ram={:.1}% ports={} issues={}]",
+        d.health_score,
+        mood_ar,
+        net_ar,
+        d.ram_percent,
+        d.cpu_percent,
+        top_note,
+        d.storage.temp_reclaimable_mb,
+        d.health_score,
+        d.ram_percent,
+        d.listening_ports_count,
+        codes_str
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -686,5 +734,8 @@ mod tests {
         let diag = full_diagnostic();
         assert!(diag.health_score <= 100);
         assert!(!diag.storage.drives.is_empty());
+        let card = format_ahlina_whatsapp_summary(&diag);
+        assert!(card.contains("وضع أهالينا"));
+        assert!(card.contains("score="));
     }
 }
