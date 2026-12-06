@@ -1,0 +1,8 @@
+[package]
+name = "focus-audio"
+version = "0.1.0"
+edition = "2021"
+description = "Zero-dependency Pomodoro state machine and procedural Win32 DSP soundscapes for Zen Pulse"
+license = "AGPL-3.0-or-later"
+
+[dependencies]

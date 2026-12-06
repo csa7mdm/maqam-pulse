@@ -1,0 +1,9 @@
+[meta]
+id = "beta-14hz"
+name = "14 Hz Deep Work"
+author = "@zen-pulse"
+
+[audio]
+kind = "binaural"
+base_hz = "200"
+beat_hz = "14"

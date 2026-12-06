@@ -1,0 +1,7 @@
+[meta]
+id = "deep-brown"
+name = "Deep Brown Noise"
+author = "@zen-pulse"
+
+[audio]
+kind = "brown-noise"

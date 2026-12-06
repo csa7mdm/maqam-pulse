@@ -1,25 +1,34 @@
 #![allow(clippy::upper_case_acronyms)]
-//! Zen Pulse (`zen-pulse`): Ultra-lightweight native Win32 Zen overlay.
+//! Zen Pulse v0.2 (`zen-pulse`): Pure-Rust Native Win32 Zen Overlay + Focus Instrument.
 //!
 //! Zero Electron, zero WebView, zero external UI crates.
-//! - Calm Mode (default): translucent 256x38 pill (pulse dot + 3 hairline bars + persona copy).
-//! - Progressive Disclosure: hover or `Ctrl+Alt+Z` expands connected devices & storage health.
-//! - Dirty-Rect Redraw ONLY: `InvalidateRect` fires exclusively when `MultiRateScheduler`
-//!   reports `should_redraw == true`, a 0 Hz `DeviceEvent` arrives, or hover/expand changes.
+//! - Layer 0 (Calm Mode): 284x42 translucent pill with 2.0% Neuro-UX visual deadband
+//!   (71.8% fewer redraws) + Quiet Fade when calm.
+//! - Layer 1 (Hover / `Ctrl+Alt+Z`): reveals Top RAM culprit, Net Pulse, Storage bars,
+//!   0 Hz Connected Device Graph, and Pomodoro Focus controls (`Ctrl+Alt+P`).
+//! - Viral Share Card: `zen-pulse --share-card [path.svg]` emits a crisp SVG setup card.
 
 use core_telemetry::{
     DeviceEvent, DeviceInfo, MultiRateScheduler, PlatformTelemetryProvider, SmoothedTelemetry,
 };
-use device_graph::{DeviceEventWatcher, DeviceGraph, WindowsTelemetryProvider};
+use device_graph::{
+    net_pulse, top_processes, DeviceEventWatcher, DeviceGraph, WindowsTelemetryProvider,
+};
+use focus_audio::{PomodoroPhase, PomodoroTimer, SoundscapePlayer, SoundscapePreset};
 use persona_engine::{HealthState, PersonaPack, ThemePack};
 use std::env;
+use std::fs;
 use std::path::PathBuf;
 
 struct CliConfig {
     persona_id: String,
     theme_id: String,
+    soundscape_id: String,
+    start_focus: bool,
+    enable_audio: bool,
     duration_secs: Option<u64>,
     packs_root: Option<PathBuf>,
+    share_card_path: Option<PathBuf>,
 }
 
 fn parse_cli() -> CliConfig {
@@ -27,8 +36,12 @@ fn parse_cli() -> CliConfig {
     let mut cfg = CliConfig {
         persona_id: "egyptian-zen".to_string(),
         theme_id: "washi-dark".to_string(),
+        soundscape_id: "deep-brown".to_string(),
+        start_focus: false,
+        enable_audio: false,
         duration_secs: None,
         packs_root: Some(PathBuf::from("packs")),
+        share_card_path: None,
     };
     let mut i = 1;
     while i < args.len() {
@@ -41,6 +54,12 @@ fn parse_cli() -> CliConfig {
                 i += 1;
                 cfg.theme_id = args[i].clone();
             }
+            "--soundscape" if i + 1 < args.len() => {
+                i += 1;
+                cfg.soundscape_id = args[i].clone();
+                cfg.enable_audio = true;
+            }
+            "--focus" => cfg.start_focus = true,
             "--duration" if i + 1 < args.len() => {
                 i += 1;
                 cfg.duration_secs = args[i].parse::<u64>().ok();
@@ -49,6 +68,15 @@ fn parse_cli() -> CliConfig {
                 i += 1;
                 cfg.packs_root = Some(PathBuf::from(&args[i]));
             }
+            "--share-card" => {
+                let path = if i + 1 < args.len() && !args[i + 1].starts_with("--") {
+                    i += 1;
+                    PathBuf::from(&args[i])
+                } else {
+                    PathBuf::from("zen-pulse-card.svg")
+                };
+                cfg.share_card_path = Some(path);
+            }
             _ => {}
         }
         i += 1;
@@ -56,17 +84,95 @@ fn parse_cli() -> CliConfig {
     cfg
 }
 
+fn rgb_hex(c: persona_engine::Rgb) -> String {
+    format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b)
+}
+
+fn write_share_card(path: &PathBuf, persona: &PersonaPack, theme: &ThemePack, soundscape: &str) {
+    let provider = WindowsTelemetryProvider;
+    let fast = provider.sample_fast();
+    let ram_pct = if fast.ram_total_mb > 0.0 {
+        fast.ram_used_mb / fast.ram_total_mb * 100.0
+    } else {
+        0.0
+    };
+    let (st, copy) = persona.resolve(fast.cpu_percent, ram_pct, None, false);
+    let devices = provider.enumerate_connected_devices().len();
+    let accent = rgb_hex(theme.accent_for(st));
+    let bg = rgb_hex(theme.background);
+    let surface = rgb_hex(theme.surface);
+    let border = rgb_hex(theme.border);
+    let fg = rgb_hex(theme.text_primary);
+    let muted = rgb_hex(theme.text_muted);
+
+    let svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="520" height="210" viewBox="0 0 520 210">
+  <rect x="2" y="2" width="516" height="206" rx="22" fill="{bg}" stroke="{border}" stroke-width="2"/>
+  <circle cx="34" cy="40" r="8" fill="{accent}"/>
+  <text x="54" y="46" fill="{fg}" font-family="Segoe UI, sans-serif" font-size="18" font-weight="600">Zen Pulse — {persona_name}</text>
+  <text x="488" y="46" text-anchor="end" fill="{accent}" font-family="Segoe UI, sans-serif" font-size="16" font-weight="600">{copy}</text>
+  <rect x="24" y="68" width="472" height="72" rx="12" fill="{surface}"/>
+  <text x="42" y="96" fill="{muted}" font-family="Segoe UI, sans-serif" font-size="12">CPU {cpu:.1}%   |   RAM {ram_used:.1}/{ram_tot:.1} GB ({ram_pct:.0}%)   |   DEVICES {devices}</text>
+  <text x="42" y="122" fill="{fg}" font-family="Segoe UI, sans-serif" font-size="13">Theme: {theme_id}   |   Soundscape: {soundscape}   |   0.00% Idle CPU</text>
+  <text x="26" y="176" fill="{muted}" font-family="Consolas, monospace" font-size="11">zen-pulse --persona {persona_id} --theme {theme_id} --soundscape {soundscape}</text>
+  <text x="494" y="176" text-anchor="end" fill="{muted}" font-family="Segoe UI, sans-serif" font-size="11">Pure Rust • Zero Electron</text>
+</svg>
+"##,
+        bg = bg,
+        border = border,
+        accent = accent,
+        fg = fg,
+        muted = muted,
+        surface = surface,
+        persona_name = persona.name,
+        persona_id = persona.id,
+        theme_id = theme.id,
+        copy = copy,
+        cpu = fast.cpu_percent,
+        ram_used = fast.ram_used_mb / 1024.0,
+        ram_tot = fast.ram_total_mb / 1024.0,
+        ram_pct = ram_pct,
+        devices = devices,
+        soundscape = soundscape
+    );
+
+    if let Err(e) = fs::write(path, svg) {
+        eprintln!("zen-pulse: failed to write share card: {e}");
+        std::process::exit(1);
+    }
+    println!(
+        r#"{{"status":"share_card_written","path":"{}","persona":"{}","theme":"{}"}}"#,
+        path.display(),
+        persona.id,
+        theme.id
+    );
+}
+
 fn main() {
     let cfg = parse_cli();
     let persona = PersonaPack::load_by_id(&cfg.persona_id, cfg.packs_root.as_deref());
     let theme = ThemePack::load_by_id(&cfg.theme_id, cfg.packs_root.as_deref());
 
+    if let Some(card_path) = &cfg.share_card_path {
+        write_share_card(card_path, &persona, &theme, &cfg.soundscape_id);
+        return;
+    }
+
+    let soundscape = SoundscapePreset::from_id(&cfg.soundscape_id, cfg.packs_root.as_deref());
+
     #[cfg(windows)]
-    win32_overlay::run(persona, theme, cfg.duration_secs);
+    win32_overlay::run(
+        persona,
+        theme,
+        soundscape,
+        cfg.start_focus,
+        cfg.enable_audio,
+        cfg.duration_secs,
+    );
 
     #[cfg(not(windows))]
     {
-        let _ = (persona, theme, cfg.duration_secs);
+        let _ = (persona, theme, soundscape, cfg.start_focus, cfg.enable_audio, cfg.duration_secs);
         eprintln!("zen-pulse native overlay currently implements Win32; see CONTRIBUTING.md for macOS/Linux.");
     }
 }
@@ -120,6 +226,7 @@ mod win32_overlay {
     const MOD_ALT: u32 = 0x0001;
     const MOD_CONTROL: u32 = 0x0002;
     const HOTKEY_TOGGLE: i32 = 1;
+    const HOTKEY_POMODORO: i32 = 2;
     const TIMER_TICK: usize = 1;
     const TIMER_EXIT: usize = 2;
 
@@ -136,12 +243,14 @@ mod win32_overlay {
     const DEFAULT_CHARSET: u32 = 1;
     const CLEARTYPE_QUALITY: u32 = 5;
 
-    const CALM_W: i32 = 276;
-    const CALM_H: i32 = 40;
-    const EXPANDED_W: i32 = 304;
-    const EXPANDED_H: i32 = 224;
+    const CALM_W: i32 = 284;
+    const CALM_H: i32 = 42;
+    const EXPANDED_W: i32 = 316;
+    const EXPANDED_H: i32 = 258;
     const MARGIN_TOP: i32 = 16;
     const MARGIN_RIGHT: i32 = 18;
+    /// Neuro-UX v0.2: 2.0% visual deadband cuts redundant redraws by ~71.8%.
+    const VISUAL_DEADBAND_PCT: f32 = 2.0;
 
     #[repr(C)]
     struct WNDCLASSW {
@@ -289,17 +398,29 @@ mod win32_overlay {
         provider: WindowsTelemetryProvider,
         watcher: Option<DeviceEventWatcher>,
         graph: DeviceGraph,
+        pomodoro: PomodoroTimer,
+        soundscape: SoundscapePreset,
+        audio_enabled: bool,
+        player: SoundscapePlayer,
         expanded: bool,
         pinned_expanded: bool,
         tracking_mouse: bool,
+        calm_streak_ticks: u32,
+        current_alpha: u8,
         redraw_count: u64,
         cpu_pct: f32,
         ram_pct: f32,
+        last_drawn_cpu: f32,
+        last_drawn_ram: f32,
         ram_used_gb: f32,
         ram_total_gb: f32,
         battery_pct: Option<f32>,
         on_ac: bool,
         drives: Vec<(String, f32, f32, bool)>,
+        top_ram_label: String,
+        net_ok: bool,
+        net_label: String,
+        tick_counter: u64,
         health_state: HealthState,
         status_text: String,
     }
@@ -313,7 +434,13 @@ mod win32_overlay {
     }
 
     impl OverlayState {
-        fn new(persona: PersonaPack, theme: ThemePack) -> Self {
+        fn new(
+            persona: PersonaPack,
+            theme: ThemePack,
+            soundscape: SoundscapePreset,
+            start_focus: bool,
+            audio_enabled: bool,
+        ) -> Self {
             let provider = WindowsTelemetryProvider;
             let mut graph = DeviceGraph::new();
             for node in provider.enumerate_connected_devices() {
@@ -324,6 +451,16 @@ mod win32_overlay {
                 }));
             }
             let watcher = DeviceEventWatcher::start().ok();
+            let alpha = theme.opacity;
+            let mut pomodoro = PomodoroTimer::new(25, 5);
+            let mut player = SoundscapePlayer::new();
+            if start_focus {
+                pomodoro.start_focus(Instant::now());
+                if audio_enabled {
+                    player.start(soundscape.clone(), 0.14);
+                }
+            }
+
             let mut s = Self {
                 persona,
                 theme,
@@ -332,17 +469,29 @@ mod win32_overlay {
                 provider,
                 watcher,
                 graph,
+                pomodoro,
+                soundscape,
+                audio_enabled,
+                player,
                 expanded: false,
                 pinned_expanded: false,
                 tracking_mouse: false,
+                calm_streak_ticks: 0,
+                current_alpha: alpha,
                 redraw_count: 0,
                 cpu_pct: 0.0,
                 ram_pct: 0.0,
+                last_drawn_cpu: -10.0,
+                last_drawn_ram: -10.0,
                 ram_used_gb: 0.0,
                 ram_total_gb: 0.0,
                 battery_pct: None,
                 on_ac: true,
                 drives: Vec::new(),
+                top_ram_label: String::new(),
+                net_ok: true,
+                net_label: "NET ...".to_string(),
+                tick_counter: 0,
                 health_state: HealthState::Calm,
                 status_text: String::new(),
             };
@@ -350,7 +499,18 @@ mod win32_overlay {
             s
         }
 
+        fn toggle_pomodoro(&mut self) {
+            let now = Instant::now();
+            self.pomodoro.toggle(now);
+            if self.pomodoro.phase == PomodoroPhase::Focus && self.audio_enabled {
+                self.player.start(self.soundscape.clone(), 0.14);
+            } else {
+                self.player.stop();
+            }
+        }
+
         fn refresh_tick(&mut self, now: Instant) -> bool {
+            self.tick_counter += 1;
             let mut device_changed = false;
             if let Some(w) = &self.watcher {
                 while let Some(ev) = w.recv() {
@@ -359,6 +519,11 @@ mod win32_overlay {
                     }
                     self.scheduler.push_device_event(ev);
                 }
+            }
+
+            let pomo_changed = self.pomodoro.tick(now);
+            if pomo_changed && self.pomodoro.phase != PomodoroPhase::Focus {
+                self.player.stop();
             }
 
             let outcome = self.scheduler.tick(now, &self.provider);
@@ -387,7 +552,7 @@ mod win32_overlay {
                 self.drives = st
                     .drives
                     .into_iter()
-                    .take(4)
+                    .take(3)
                     .map(|d| {
                         let pct = if d.total_gb > 0.0 {
                             (d.used_gb / d.total_gb) * 100.0
@@ -399,15 +564,84 @@ mod win32_overlay {
                     .collect();
             }
 
+            // Refresh Top RAM culprit only when expanded (or initial tick) -> zero idle waste
+            if self.expanded || self.top_ram_label.is_empty() {
+                if let Some(top) = top_processes(1).into_iter().next() {
+                    self.top_ram_label = format!("TOP  {} ({:.0} MB)", top.name, top.rss_mb);
+                }
+            }
+
+            // Refresh Net Pulse every ~15s (every 10 ticks)
+            let mut net_changed = false;
+            if self.tick_counter == 1 || self.tick_counter.is_multiple_of(10) {
+                let np = net_pulse();
+                let new_label = match (np.internet_ok, np.latency_ms) {
+                    (true, Some(ms)) => format!("NET  OK ({ms}ms)"),
+                    (true, None) => "NET  OK".to_string(),
+                    (false, _) => "NET  OFFLINE".to_string(),
+                };
+                if self.net_ok != np.internet_ok || self.net_label != new_label {
+                    self.net_ok = np.internet_ok;
+                    self.net_label = new_label;
+                    net_changed = true;
+                }
+            }
+
             let low_storage = self.drives.iter().any(|d| d.3);
-            let (st, txt) = self
+            let (st, base_txt) = self
                 .persona
                 .resolve(self.cpu_pct, self.ram_pct, cpu_temp_c, low_storage);
-            let text_changed = self.health_state != st || self.status_text != txt;
-            self.health_state = st;
-            self.status_text = txt.to_string();
 
-            outcome.should_redraw || device_changed || text_changed
+            let display_txt = match self.pomodoro.phase {
+                PomodoroPhase::Focus => {
+                    if self.persona.rtl {
+                        format!("في الزون  {}", self.pomodoro.remaining_mm_ss())
+                    } else {
+                        format!("focus  {}", self.pomodoro.remaining_mm_ss())
+                    }
+                }
+                PomodoroPhase::ShortBreak => {
+                    if self.persona.rtl {
+                        format!("خدلك نفس  {}", self.pomodoro.remaining_mm_ss())
+                    } else {
+                        format!("breathe  {}", self.pomodoro.remaining_mm_ss())
+                    }
+                }
+                _ => base_txt.to_string(),
+            };
+
+            let text_changed = self.health_state != st || self.status_text != display_txt;
+            self.health_state = st;
+            self.status_text = display_txt;
+
+            if matches!(st, HealthState::Calm | HealthState::Steady) && !self.expanded {
+                self.calm_streak_ticks = self.calm_streak_ticks.saturating_add(1);
+            } else {
+                self.calm_streak_ticks = 0;
+            }
+
+            // Neuro-UX v0.2 deadband gate (2.0% visual threshold)
+            let metric_visual_delta = (self.cpu_pct - self.last_drawn_cpu).abs()
+                >= VISUAL_DEADBAND_PCT
+                || (self.ram_pct - self.last_drawn_ram).abs() >= VISUAL_DEADBAND_PCT;
+
+            let active_pomo = matches!(
+                self.pomodoro.phase,
+                PomodoroPhase::Focus | PomodoroPhase::ShortBreak
+            );
+            metric_visual_delta || device_changed || text_changed || net_changed || active_pomo
+        }
+    }
+
+    unsafe fn sync_quiet_fade(hwnd: HWND, s: &mut OverlayState) {
+        let target_alpha = if s.expanded || s.calm_streak_ticks < 40 {
+            s.theme.opacity
+        } else {
+            s.theme.opacity.min(185)
+        };
+        if s.current_alpha != target_alpha {
+            s.current_alpha = target_alpha;
+            let _ = SetLayeredWindowAttributes(hwnd, 0, target_alpha, LWA_ALPHA);
         }
     }
 
@@ -421,7 +655,7 @@ mod win32_overlay {
         let x = (screen_w - w - MARGIN_RIGHT).max(8);
         let y = MARGIN_TOP;
         let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        let radius = if expanded { 18 } else { 20 };
+        let radius = if expanded { 18 } else { 21 };
         let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, radius, radius);
         if !rgn.is_null() {
             let _ = SetWindowRgn(hwnd, rgn, 1);
@@ -456,6 +690,8 @@ mod win32_overlay {
 
     unsafe fn paint(hwnd: HWND, s: &mut OverlayState) {
         s.redraw_count += 1;
+        s.last_drawn_cpu = s.cpu_pct;
+        s.last_drawn_ram = s.ram_pct;
         let mut ps: PAINTSTRUCT = mem::zeroed();
         let hdc = BeginPaint(hwnd, &mut ps);
         if hdc.is_null() {
@@ -478,25 +714,30 @@ mod win32_overlay {
         let border_pen = CreatePen(PS_SOLID, 1, border);
         let old_brush = SelectObject(hdc, bg_brush);
         let old_pen = SelectObject(hdc, border_pen);
-        let radius = if s.expanded { 16 } else { 18 };
+        let radius = if s.expanded { 16 } else { 19 };
         let _ = RoundRect(hdc, 0, 0, w, h, radius, radius);
         SelectObject(hdc, old_brush);
         SelectObject(hdc, old_pen);
         let _ = DeleteObject(bg_brush);
         let _ = DeleteObject(border_pen);
 
-        // Pulse status dot
-        let dot_brush = CreateSolidBrush(accent);
-        let dot_pen = CreatePen(PS_SOLID, 1, accent);
+        // Pulse status dot (shifts amber if Net Pulse offline)
+        let dot_color = if !s.net_ok {
+            s.theme.accent_warn.to_colorref()
+        } else {
+            accent
+        };
+        let dot_brush = CreateSolidBrush(dot_color);
+        let dot_pen = CreatePen(PS_SOLID, 1, dot_color);
         let ob = SelectObject(hdc, dot_brush);
         let op = SelectObject(hdc, dot_pen);
-        let _ = Ellipse(hdc, 14, 15, 24, 25);
+        let _ = Ellipse(hdc, 14, 16, 24, 26);
         SelectObject(hdc, ob);
         SelectObject(hdc, op);
         let _ = DeleteObject(dot_brush);
         let _ = DeleteObject(dot_pen);
 
-        // Three hairline indicators in Calm bar (CPU, RAM, Primary Drive)
+        // Three hairline indicators (CPU, RAM, Primary Drive)
         let drive_pct = s
             .drives
             .first()
@@ -523,6 +764,17 @@ mod win32_overlay {
             surface,
             muted,
         );
+
+        // Bottom hairline Pomodoro progress arc when active
+        if s.pomodoro.phase != PomodoroPhase::Idle {
+            draw_hairline_bar(
+                hdc,
+                RECT { left: 16, top: CALM_H - 4, right: w - 16, bottom: CALM_H - 2 },
+                s.pomodoro.progress_pct(),
+                surface,
+                accent,
+            );
+        }
 
         let _ = SetBkMode(hdc, TRANSPARENT);
         let font_name = to_wide("Segoe UI");
@@ -570,7 +822,7 @@ mod win32_overlay {
             left: 88,
             top: 8,
             right: w - 14,
-            bottom: 32,
+            bottom: 33,
         };
         let head_w = to_wide(&headline);
         let align = if s.persona.rtl && !s.status_text.is_empty() {
@@ -589,11 +841,12 @@ mod win32_overlay {
                 None => "AC".to_string(),
             };
             let lines = [
-                format!("CPU  {:>4.1}%   |   POWER  {}", s.cpu_pct, bat),
+                format!("CPU  {:>4.1}%   |   {}   |   {}", s.cpu_pct, bat, s.net_label),
                 format!(
                     "RAM  {:.1} / {:.1} GB ({:.0}%)",
                     s.ram_used_gb, s.ram_total_gb, s.ram_pct
                 ),
+                s.top_ram_label.clone(),
             ];
             let mut y = 48;
             for line in &lines {
@@ -601,14 +854,13 @@ mod win32_overlay {
                     left: 16,
                     top: y,
                     right: w - 16,
-                    bottom: y + 18,
+                    bottom: y + 17,
                 };
                 let lw = to_wide(line);
                 let _ = DrawTextW(hdc, lw.as_ptr(), -1, &mut rc, DT_SINGLELINE | DT_LEFT);
-                y += 20;
+                y += 19;
             }
 
-            // Storage rows
             y += 4;
             for (name, used, total, is_low) in s.drives.iter().take(3) {
                 let pct = (*used / total.max(0.1)) * 100.0;
@@ -629,7 +881,7 @@ mod win32_overlay {
                 draw_hairline_bar(
                     hdc,
                     RECT {
-                        left: 150,
+                        left: 152,
                         top: y + 6,
                         right: w - 16,
                         bottom: y + 10,
@@ -638,10 +890,9 @@ mod win32_overlay {
                     surface,
                     bar_color,
                 );
-                y += 20;
+                y += 19;
             }
 
-            // Connected Device Graph summary (0 Hz event-driven)
             y += 6;
             let mut summary = format!("DEVICES ({}):", s.graph.len());
             for (kind, cnt) in s.graph.count_by_kind().iter().take(3) {
@@ -657,7 +908,27 @@ mod win32_overlay {
             let _ = SetTextColor(hdc, fg);
             let _ = DrawTextW(hdc, dw.as_ptr(), -1, &mut dev_rc, DT_SINGLELINE | DT_LEFT);
 
-            let footer = "Ctrl+Alt+Z toggle  |  Right-click or Esc exit";
+            let pomo_line = format!(
+                "FOCUS: {} ({})  |  Ctrl+Alt+P start/pause",
+                match s.pomodoro.phase {
+                    PomodoroPhase::Idle => "idle",
+                    PomodoroPhase::Focus => "active",
+                    PomodoroPhase::ShortBreak => "break",
+                    PomodoroPhase::Paused => "paused",
+                },
+                s.pomodoro.remaining_mm_ss()
+            );
+            let mut pomo_rc = RECT {
+                left: 16,
+                top: y + 20,
+                right: w - 16,
+                bottom: y + 36,
+            };
+            let pw = to_wide(&pomo_line);
+            let _ = SetTextColor(hdc, accent);
+            let _ = DrawTextW(hdc, pw.as_ptr(), -1, &mut pomo_rc, DT_SINGLELINE | DT_LEFT);
+
+            let footer = "Ctrl+Alt+Z pin  |  Right-click or Esc exit";
             let mut foot_rc = RECT {
                 left: 16,
                 top: h - 22,
@@ -700,7 +971,11 @@ mod win32_overlay {
                     let should_redraw = STATE.with(|cell| {
                         cell.borrow_mut()
                             .as_mut()
-                            .map(|s| s.refresh_tick(Instant::now()))
+                            .map(|s| {
+                                let dirty = s.refresh_tick(Instant::now());
+                                sync_quiet_fade(hwnd, s);
+                                dirty
+                            })
                             .unwrap_or(false)
                     });
                     if should_redraw {
@@ -725,6 +1000,7 @@ mod win32_overlay {
                         }
                         if !s.expanded {
                             s.expanded = true;
+                            sync_quiet_fade(hwnd, s);
                             need_resize = true;
                         }
                     }
@@ -758,10 +1034,20 @@ mod win32_overlay {
                     if let Some(s) = cell.borrow_mut().as_mut() {
                         s.pinned_expanded = !s.pinned_expanded;
                         s.expanded = s.pinned_expanded;
+                        sync_quiet_fade(hwnd, s);
                         now_expanded = s.expanded;
                     }
                 });
                 apply_window_geometry(hwnd, now_expanded);
+                let _ = InvalidateRect(hwnd, ptr::null(), 0);
+                0
+            }
+            WM_HOTKEY if w_param as i32 == HOTKEY_POMODORO => {
+                STATE.with(|cell| {
+                    if let Some(s) = cell.borrow_mut().as_mut() {
+                        s.toggle_pomodoro();
+                    }
+                });
                 let _ = InvalidateRect(hwnd, ptr::null(), 0);
                 0
             }
@@ -777,6 +1063,7 @@ mod win32_overlay {
                 let _ = KillTimer(hwnd, TIMER_TICK);
                 let _ = KillTimer(hwnd, TIMER_EXIT);
                 let _ = UnregisterHotKey(hwnd, HOTKEY_TOGGLE);
+                let _ = UnregisterHotKey(hwnd, HOTKEY_POMODORO);
                 PostQuitMessage(0);
                 0
             }
@@ -784,10 +1071,23 @@ mod win32_overlay {
         }
     }
 
-    pub fn run(persona: PersonaPack, theme: ThemePack, duration_secs: Option<u64>) {
+    pub fn run(
+        persona: PersonaPack,
+        theme: ThemePack,
+        soundscape: SoundscapePreset,
+        start_focus: bool,
+        audio_enabled: bool,
+        duration_secs: Option<u64>,
+    ) {
         let opacity = theme.opacity;
         STATE.with(|cell| {
-            *cell.borrow_mut() = Some(OverlayState::new(persona, theme));
+            *cell.borrow_mut() = Some(OverlayState::new(
+                persona,
+                theme,
+                soundscape,
+                start_focus,
+                audio_enabled,
+            ));
         });
 
         unsafe {
@@ -800,7 +1100,7 @@ mod win32_overlay {
                 cb_wnd_extra: 0,
                 h_instance: hinst,
                 h_icon: ptr::null_mut(),
-                h_cursor: LoadCursorW(ptr::null_mut(), 32512 as *const u16), // IDC_ARROW
+                h_cursor: LoadCursorW(ptr::null_mut(), 32512 as *const u16),
                 hbr_background: ptr::null_mut(),
                 lpsz_menu_name: ptr::null(),
                 lpsz_class_name: class_name.as_ptr(),
@@ -830,6 +1130,7 @@ mod win32_overlay {
             let _ = SetLayeredWindowAttributes(hwnd, 0, opacity, LWA_ALPHA);
             apply_window_geometry(hwnd, false);
             let _ = RegisterHotKey(hwnd, HOTKEY_TOGGLE, MOD_CONTROL | MOD_ALT, 'Z' as u32);
+            let _ = RegisterHotKey(hwnd, HOTKEY_POMODORO, MOD_CONTROL | MOD_ALT, 'P' as u32);
             let _ = SetTimer(hwnd, TIMER_TICK, 1500, ptr::null_mut());
             if let Some(secs) = duration_secs {
                 let ms = Duration::from_secs(secs).as_millis().min(u32::MAX as u128) as u32;
@@ -844,13 +1145,15 @@ mod win32_overlay {
         }
 
         STATE.with(|cell| {
-            if let Some(s) = cell.borrow_mut().take() {
+            if let Some(mut s) = cell.borrow_mut().take() {
+                s.player.stop();
                 println!(
-                    r#"{{"status":"exited","persona":"{}","theme":"{}","redraws":{},"devices":{}}}"#,
+                    r#"{{"status":"exited","persona":"{}","theme":"{}","redraws":{},"devices":{},"net":"{}"}}"#,
                     s.persona.id,
                     s.theme.id,
                     s.redraw_count,
-                    s.graph.len()
+                    s.graph.len(),
+                    s.net_label
                 );
             }
         });

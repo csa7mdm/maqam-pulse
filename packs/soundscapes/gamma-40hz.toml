@@ -1,0 +1,9 @@
+[meta]
+id = "gamma-40hz"
+name = "40 Hz Gamma Focus"
+author = "@zen-pulse"
+
+[audio]
+kind = "binaural"
+base_hz = "200"
+beat_hz = "40"

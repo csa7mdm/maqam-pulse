@@ -13,3 +13,4 @@ path = "src/main.rs"
 core-telemetry = { path = "../core-telemetry" }
 device-graph = { path = "../device-graph" }
 persona-engine = { path = "../persona-engine" }
+focus-audio = { path = "../focus-audio" }

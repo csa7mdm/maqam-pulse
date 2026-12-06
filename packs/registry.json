@@ -1,0 +1,15 @@
+{
+  "schema": "zen-pulse-marketplace/v1",
+  "license": "CC0-1.0 / MIT community packs",
+  "submit_guide": "Open a 15-line TOML PR in packs/personas/, packs/themes/, or packs/soundscapes/ with your @handle.",
+  "packs": [
+    { "id": "egyptian-zen", "kind": "persona", "author": "@zen-pulse", "locale": "ar-EG", "path": "packs/personas/egyptian-zen.toml" },
+    { "id": "kyoto-calm", "kind": "persona", "author": "@zen-pulse", "locale": "en", "path": "packs/personas/kyoto-calm.toml" },
+    { "id": "pure-data", "kind": "persona", "author": "@zen-pulse", "locale": "en", "path": "packs/personas/pure-data.toml" },
+    { "id": "washi-dark", "kind": "theme", "author": "@zen-pulse", "path": "packs/themes/washi-dark.toml" },
+    { "id": "cairo-sand", "kind": "theme", "author": "@zen-pulse", "path": "packs/themes/cairo-sand.toml" },
+    { "id": "deep-brown", "kind": "soundscape", "author": "@zen-pulse", "path": "packs/soundscapes/deep-brown.toml" },
+    { "id": "beta-14hz", "kind": "soundscape", "author": "@zen-pulse", "path": "packs/soundscapes/beta-14hz.toml" },
+    { "id": "gamma-40hz", "kind": "soundscape", "author": "@zen-pulse", "path": "packs/soundscapes/gamma-40hz.toml" }
+  ]
+}

@@ -1,0 +1,16 @@
+[package]
+name = "zen-mcp"
+version = "0.2.0"
+edition = "2021"
+description = "Sub-10ms pure-Rust local System Health & Focus MCP 2.0 server for Claude, Antigravity, and ChatGPT"
+license = "AGPL-3.0-or-later"
+
+[[bin]]
+name = "zen-pulse-mcp"
+path = "src/main.rs"
+
+[dependencies]
+core-telemetry = { path = "../core-telemetry" }
+device-graph = { path = "../device-graph" }
+persona-engine = { path = "../persona-engine" }
+focus-audio = { path = "../focus-audio" }

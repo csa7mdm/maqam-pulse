@@ -5,6 +5,8 @@ members = [
     "crates/bench-harness",
     "crates/device-graph",
     "crates/persona-engine",
+    "crates/focus-audio",
+    "crates/zen-mcp",
     "crates/ui-overlay",
 ]
 
