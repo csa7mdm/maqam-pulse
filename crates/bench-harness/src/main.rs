@@ -5,8 +5,12 @@
 //! `scheduler.next_deadline(now)` (zero busy-waiting), and measures its OWN
 //! real process telemetry via native Win32 FFI (kernel32) with a clean
 //! non-Windows fallback stub. Prints clean, valid JSON to stdout.
+//!
+//! With `--live`, also benchmarks `device_graph::WindowsTelemetryProvider`
+//! and `device_graph::DeviceEventWatcher` live.
 
-use core_telemetry::{MockTelemetryProvider, MultiRateScheduler};
+use core_telemetry::{MockTelemetryProvider, MultiRateScheduler, PlatformTelemetryProvider};
+use device_graph::{DeviceEventWatcher, WindowsTelemetryProvider};
 use std::env;
 use std::time::{Duration, Instant};
 
@@ -15,6 +19,7 @@ fn main() {
 
     let mut duration_secs: f64 = 60.0;
     let mut json_output: bool = true;
+    let mut live: bool = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -34,6 +39,9 @@ fn main() {
             "--no-json" => {
                 json_output = false;
             }
+            "--live" => {
+                live = true;
+            }
             _ => {
                 // Ignore unknown flags; keep behavior predictable.
             }
@@ -51,10 +59,17 @@ fn main() {
     let start = Instant::now();
 
     let mut scheduler = MultiRateScheduler::new();
-    let provider = MockTelemetryProvider::default();
+    let mock_provider = MockTelemetryProvider::default();
+    let live_provider = WindowsTelemetryProvider;
+    let watcher = if live {
+        DeviceEventWatcher::start().ok()
+    } else {
+        None
+    };
 
     let mut wakeups_total: u64 = 0;
     let mut redraws_total: u64 = 0;
+    let mut events_seen: u64 = 0;
     let mut rss_samples: Vec<usize> = Vec::new();
 
     let start_proc = win32::snapshot();
@@ -73,8 +88,20 @@ fn main() {
             std::thread::sleep(sleep_until - now);
         }
 
+        if let Some(w) = &watcher {
+            while let Some(ev) = w.recv() {
+                scheduler.push_device_event(ev);
+                events_seen += 1;
+            }
+        }
+
         let tick_now = Instant::now();
-        let outcome = scheduler.tick(tick_now, &provider);
+        let provider: &dyn PlatformTelemetryProvider = if live {
+            &live_provider
+        } else {
+            &mock_provider
+        };
+        let outcome = scheduler.tick(tick_now, provider);
         wakeups_total += 1;
         if outcome.should_redraw {
             redraws_total += 1;
@@ -84,6 +111,8 @@ fn main() {
             rss_samples.push(pt.working_set_size);
         }
     }
+
+    drop(watcher);
 
     let end_proc = win32::snapshot();
     let duration_secs = start.elapsed().as_secs_f64();
@@ -125,7 +154,8 @@ fn main() {
     let pass = avg_cpu_percent <= 0.15 && peak_rss_mb <= 20.0;
 
     let json = format!(
-        r#"{{"duration_secs":{:.4},"avg_cpu_percent":{:.4},"avg_cpu_percent_single_core_normalized":{:.4},"peak_rss_mb":{:.4},"avg_rss_mb":{:.4},"wakeups_total":{},"wakeups_per_sec":{:.4},"redraws_total":{},"redraws_per_sec":{:.4},"pass":{}}}"#,
+        r#"{{"mode":"{}","duration_secs":{:.4},"avg_cpu_percent":{:.4},"avg_cpu_percent_single_core_normalized":{:.4},"peak_rss_mb":{:.4},"avg_rss_mb":{:.4},"wakeups_total":{},"wakeups_per_sec":{:.4},"redraws_total":{},"redraws_per_sec":{:.4},"events_seen":{},"pass":{}}}"#,
+        if live { "live-win32" } else { "mock" },
         duration_secs,
         avg_cpu_percent,
         avg_cpu_percent_single_core_normalized,
@@ -135,6 +165,7 @@ fn main() {
         wakeups_per_sec,
         redraws_total,
         redraws_per_sec,
+        events_seen,
         if pass { "true" } else { "false" }
     );
 

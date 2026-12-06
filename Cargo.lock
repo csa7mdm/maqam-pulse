@@ -7,8 +7,16 @@ name = "bench-harness"
 version = "0.1.0"
 dependencies = [
  "core-telemetry",
+ "device-graph",
 ]
 
 [[package]]
 name = "core-telemetry"
 version = "0.1.0"
+
+[[package]]
+name = "device-graph"
+version = "0.1.0"
+dependencies = [
+ "core-telemetry",
+]

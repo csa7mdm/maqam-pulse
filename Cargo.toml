@@ -3,7 +3,7 @@ resolver = "2"
 members = [
     "crates/core-telemetry",
     "crates/bench-harness",
-    # "crates/device-graph",
+    "crates/device-graph",
     # "crates/persona-engine",
     # "crates/ui-overlay",
 ]

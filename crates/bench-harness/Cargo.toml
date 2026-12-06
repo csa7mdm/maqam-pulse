@@ -11,3 +11,4 @@ path = "src/main.rs"
 # Zero heavy external crates: depends ONLY on core-telemetry (pure std).
 [dependencies]
 core-telemetry = { path = "../core-telemetry" }
+device-graph = { path = "../device-graph" }
