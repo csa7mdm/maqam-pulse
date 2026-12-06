@@ -1,0 +1,14 @@
+[meta]
+id = "cairo-sand"
+name = "Cairo Sand"
+
+[palette]
+background = "#231F1B"
+surface = "#2D2721"
+border = "#4A3F35"
+text_primary = "#F3E9DC"
+text_muted = "#B6A592"
+accent_calm = "#8FB094"
+accent_warn = "#D8A25E"
+accent_alert = "#C45D41"
+opacity = "238"

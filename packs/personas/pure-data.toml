@@ -1,0 +1,13 @@
+[meta]
+id = "pure-data"
+name = "Pure Data"
+locale = "en"
+rtl = "false"
+
+[copy]
+calm = ""
+steady = ""
+high_ram = "MEM"
+high_cpu = "CPU"
+high_temp = "TMP"
+storage_low = "DSK"

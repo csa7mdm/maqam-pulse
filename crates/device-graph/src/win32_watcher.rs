@@ -177,7 +177,7 @@ fn start_windows() -> std::io::Result<DeviceEventWatcher> {
         unsafe {
             let wnd_class = WNDCLASSW {
                 style: 0,
-                lpfn_wnd_proc: wnd_proc as usize,
+                lpfn_wnd_proc: wnd_proc as *const () as usize,
                 h_instance: ptr::null_mut(),
                 h_icon: ptr::null_mut(),
                 h_cursor: ptr::null_mut(),

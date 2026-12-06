@@ -1,0 +1,858 @@
+#![allow(clippy::upper_case_acronyms)]
+//! Zen Pulse (`zen-pulse`): Ultra-lightweight native Win32 Zen overlay.
+//!
+//! Zero Electron, zero WebView, zero external UI crates.
+//! - Calm Mode (default): translucent 256x38 pill (pulse dot + 3 hairline bars + persona copy).
+//! - Progressive Disclosure: hover or `Ctrl+Alt+Z` expands connected devices & storage health.
+//! - Dirty-Rect Redraw ONLY: `InvalidateRect` fires exclusively when `MultiRateScheduler`
+//!   reports `should_redraw == true`, a 0 Hz `DeviceEvent` arrives, or hover/expand changes.
+
+use core_telemetry::{
+    DeviceEvent, DeviceInfo, MultiRateScheduler, PlatformTelemetryProvider, SmoothedTelemetry,
+};
+use device_graph::{DeviceEventWatcher, DeviceGraph, WindowsTelemetryProvider};
+use persona_engine::{HealthState, PersonaPack, ThemePack};
+use std::env;
+use std::path::PathBuf;
+
+struct CliConfig {
+    persona_id: String,
+    theme_id: String,
+    duration_secs: Option<u64>,
+    packs_root: Option<PathBuf>,
+}
+
+fn parse_cli() -> CliConfig {
+    let args: Vec<String> = env::args().collect();
+    let mut cfg = CliConfig {
+        persona_id: "egyptian-zen".to_string(),
+        theme_id: "washi-dark".to_string(),
+        duration_secs: None,
+        packs_root: Some(PathBuf::from("packs")),
+    };
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--persona" if i + 1 < args.len() => {
+                i += 1;
+                cfg.persona_id = args[i].clone();
+            }
+            "--theme" if i + 1 < args.len() => {
+                i += 1;
+                cfg.theme_id = args[i].clone();
+            }
+            "--duration" if i + 1 < args.len() => {
+                i += 1;
+                cfg.duration_secs = args[i].parse::<u64>().ok();
+            }
+            "--packs" if i + 1 < args.len() => {
+                i += 1;
+                cfg.packs_root = Some(PathBuf::from(&args[i]));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    cfg
+}
+
+fn main() {
+    let cfg = parse_cli();
+    let persona = PersonaPack::load_by_id(&cfg.persona_id, cfg.packs_root.as_deref());
+    let theme = ThemePack::load_by_id(&cfg.theme_id, cfg.packs_root.as_deref());
+
+    #[cfg(windows)]
+    win32_overlay::run(persona, theme, cfg.duration_secs);
+
+    #[cfg(not(windows))]
+    {
+        let _ = (persona, theme, cfg.duration_secs);
+        eprintln!("zen-pulse native overlay currently implements Win32; see CONTRIBUTING.md for macOS/Linux.");
+    }
+}
+
+#[cfg(windows)]
+mod win32_overlay {
+    use super::*;
+    use std::cell::RefCell;
+    use std::ffi::c_void;
+    use std::mem;
+    use std::ptr;
+    use std::time::{Duration, Instant};
+
+    type HWND = *mut c_void;
+    type HDC = *mut c_void;
+    type HINSTANCE = *mut c_void;
+    type HBRUSH = *mut c_void;
+    type HPEN = *mut c_void;
+    type HFONT = *mut c_void;
+    type HGDIOBJ = *mut c_void;
+    type HRGN = *mut c_void;
+    type HCURSOR = *mut c_void;
+    type WPARAM = usize;
+    type LPARAM = isize;
+    type LRESULT = isize;
+    type ATOM = u16;
+    type BOOL = i32;
+
+    const WS_POPUP: u32 = 0x8000_0000;
+    const WS_VISIBLE: u32 = 0x1000_0000;
+    const WS_EX_TOPMOST: u32 = 0x0000_0008;
+    const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+    const WS_EX_LAYERED: u32 = 0x0008_0000;
+    const LWA_ALPHA: u32 = 0x0000_0002;
+    const SM_CXSCREEN: i32 = 0;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_SHOWWINDOW: u32 = 0x0040;
+    const HWND_TOPMOST: HWND = (-1isize) as HWND;
+
+    const WM_DESTROY: u32 = 0x0002;
+    const WM_PAINT: u32 = 0x000F;
+    const WM_ERASEBKGND: u32 = 0x0014;
+    const WM_KEYDOWN: u32 = 0x0100;
+    const WM_TIMER: u32 = 0x0113;
+    const WM_MOUSEMOVE: u32 = 0x0200;
+    const WM_RBUTTONUP: u32 = 0x0205;
+    const WM_MOUSELEAVE: u32 = 0x02A3;
+    const WM_HOTKEY: u32 = 0x0312;
+
+    const VK_ESCAPE: usize = 0x1B;
+    const MOD_ALT: u32 = 0x0001;
+    const MOD_CONTROL: u32 = 0x0002;
+    const HOTKEY_TOGGLE: i32 = 1;
+    const TIMER_TICK: usize = 1;
+    const TIMER_EXIT: usize = 2;
+
+    const TME_LEAVE: u32 = 0x0000_0002;
+    const TRANSPARENT: i32 = 1;
+    const PS_SOLID: i32 = 0;
+    const DT_SINGLELINE: u32 = 0x0020;
+    const DT_VCENTER: u32 = 0x0004;
+    const DT_RIGHT: u32 = 0x0002;
+    const DT_LEFT: u32 = 0x0000;
+    const DT_RTLREADING: u32 = 0x0002_0000;
+    const FW_SEMIBOLD: i32 = 600;
+    const FW_NORMAL: i32 = 400;
+    const DEFAULT_CHARSET: u32 = 1;
+    const CLEARTYPE_QUALITY: u32 = 5;
+
+    const CALM_W: i32 = 276;
+    const CALM_H: i32 = 40;
+    const EXPANDED_W: i32 = 304;
+    const EXPANDED_H: i32 = 224;
+    const MARGIN_TOP: i32 = 16;
+    const MARGIN_RIGHT: i32 = 18;
+
+    #[repr(C)]
+    struct WNDCLASSW {
+        style: u32,
+        lpfn_wnd_proc: Option<unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT>,
+        cb_cls_extra: i32,
+        cb_wnd_extra: i32,
+        h_instance: HINSTANCE,
+        h_icon: *mut c_void,
+        h_cursor: HCURSOR,
+        hbr_background: HBRUSH,
+        lpsz_menu_name: *const u16,
+        lpsz_class_name: *const u16,
+    }
+
+    #[repr(C)]
+    struct POINT {
+        x: i32,
+        y: i32,
+    }
+
+    #[repr(C)]
+    struct RECT {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    #[repr(C)]
+    struct MSG {
+        hwnd: HWND,
+        message: u32,
+        w_param: WPARAM,
+        l_param: LPARAM,
+        time: u32,
+        pt: POINT,
+    }
+
+    #[repr(C)]
+    struct PAINTSTRUCT {
+        hdc: HDC,
+        f_erase: BOOL,
+        rc_paint: RECT,
+        f_restore: BOOL,
+        f_inc_update: BOOL,
+        rgb_reserved: [u8; 32],
+    }
+
+    #[repr(C)]
+    struct TRACKMOUSEEVENT {
+        cb_size: u32,
+        dw_flags: u32,
+        hwnd_track: HWND,
+        dw_hover_time: u32,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetModuleHandleW(lp_module_name: *const u16) -> HINSTANCE;
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn RegisterClassW(lp_wnd_class: *const WNDCLASSW) -> ATOM;
+        fn CreateWindowExW(
+            dw_ex_style: u32,
+            lp_class_name: *const u16,
+            lp_window_name: *const u16,
+            dw_style: u32,
+            x: i32,
+            y: i32,
+            n_width: i32,
+            n_height: i32,
+            h_wnd_parent: HWND,
+            h_menu: *mut c_void,
+            h_instance: HINSTANCE,
+            lp_param: *mut c_void,
+        ) -> HWND;
+        fn SetLayeredWindowAttributes(hwnd: HWND, cr_key: u32, b_alpha: u8, dw_flags: u32) -> BOOL;
+        fn SetWindowPos(
+            hwnd: HWND,
+            h_wnd_insert_after: HWND,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            u_flags: u32,
+        ) -> BOOL;
+        fn SetWindowRgn(hwnd: HWND, h_rgn: HRGN, b_redraw: BOOL) -> i32;
+        fn GetSystemMetrics(n_index: i32) -> i32;
+        fn DefWindowProcW(hwnd: HWND, msg: u32, w_param: WPARAM, l_param: LPARAM) -> LRESULT;
+        fn GetMessageW(lp_msg: *mut MSG, hwnd: HWND, min: u32, max: u32) -> BOOL;
+        fn TranslateMessage(lp_msg: *const MSG) -> BOOL;
+        fn DispatchMessageW(lp_msg: *const MSG) -> LRESULT;
+        fn PostQuitMessage(n_exit_code: i32);
+        fn DestroyWindow(hwnd: HWND) -> BOOL;
+        fn InvalidateRect(hwnd: HWND, lp_rect: *const RECT, b_erase: BOOL) -> BOOL;
+        fn BeginPaint(hwnd: HWND, lp_paint: *mut PAINTSTRUCT) -> HDC;
+        fn EndPaint(hwnd: HWND, lp_paint: *const PAINTSTRUCT) -> BOOL;
+        fn FillRect(hdc: HDC, lprc: *const RECT, hbr: HBRUSH) -> i32;
+        fn DrawTextW(hdc: HDC, lpch_text: *const u16, cch_text: i32, lprc: *mut RECT, format: u32) -> i32;
+        fn SetTimer(hwnd: HWND, id: usize, elapse_ms: u32, timer_func: *mut c_void) -> usize;
+        fn KillTimer(hwnd: HWND, id: usize) -> BOOL;
+        fn TrackMouseEvent(lp_event_track: *mut TRACKMOUSEEVENT) -> BOOL;
+        fn RegisterHotKey(hwnd: HWND, id: i32, fs_modifiers: u32, vk: u32) -> BOOL;
+        fn UnregisterHotKey(hwnd: HWND, id: i32) -> BOOL;
+        fn LoadCursorW(h_instance: HINSTANCE, lp_cursor_name: *const u16) -> HCURSOR;
+    }
+
+    #[link(name = "gdi32")]
+    extern "system" {
+        fn CreateSolidBrush(color: u32) -> HBRUSH;
+        fn CreatePen(i_style: i32, c_width: i32, color: u32) -> HPEN;
+        fn CreateRoundRectRgn(x1: i32, y1: i32, x2: i32, y2: i32, w: i32, h: i32) -> HRGN;
+        fn Ellipse(hdc: HDC, left: i32, top: i32, right: i32, bottom: i32) -> BOOL;
+        fn RoundRect(hdc: HDC, left: i32, top: i32, right: i32, bottom: i32, w: i32, h: i32) -> BOOL;
+        fn SelectObject(hdc: HDC, h: HGDIOBJ) -> HGDIOBJ;
+        fn DeleteObject(ho: HGDIOBJ) -> BOOL;
+        fn SetBkMode(hdc: HDC, mode: i32) -> i32;
+        fn SetTextColor(hdc: HDC, color: u32) -> u32;
+        fn CreateFontW(
+            c_height: i32,
+            c_width: i32,
+            c_escapement: i32,
+            c_orientation: i32,
+            c_weight: i32,
+            b_italic: u32,
+            b_underline: u32,
+            b_strike_out: u32,
+            i_char_set: u32,
+            i_out_precision: u32,
+            i_clip_precision: u32,
+            i_quality: u32,
+            i_pitch_and_family: u32,
+            psz_face_name: *const u16,
+        ) -> HFONT;
+    }
+
+    struct OverlayState {
+        persona: PersonaPack,
+        theme: ThemePack,
+        scheduler: MultiRateScheduler,
+        smoother: SmoothedTelemetry,
+        provider: WindowsTelemetryProvider,
+        watcher: Option<DeviceEventWatcher>,
+        graph: DeviceGraph,
+        expanded: bool,
+        pinned_expanded: bool,
+        tracking_mouse: bool,
+        redraw_count: u64,
+        cpu_pct: f32,
+        ram_pct: f32,
+        ram_used_gb: f32,
+        ram_total_gb: f32,
+        battery_pct: Option<f32>,
+        on_ac: bool,
+        drives: Vec<(String, f32, f32, bool)>,
+        health_state: HealthState,
+        status_text: String,
+    }
+
+    thread_local! {
+        static STATE: RefCell<Option<OverlayState>> = const { RefCell::new(None) };
+    }
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    impl OverlayState {
+        fn new(persona: PersonaPack, theme: ThemePack) -> Self {
+            let provider = WindowsTelemetryProvider;
+            let mut graph = DeviceGraph::new();
+            for node in provider.enumerate_connected_devices() {
+                graph.apply_event(DeviceEvent::Connected(DeviceInfo {
+                    id: node.id,
+                    name: node.name,
+                    kind: node.kind.to_string(),
+                }));
+            }
+            let watcher = DeviceEventWatcher::start().ok();
+            let mut s = Self {
+                persona,
+                theme,
+                scheduler: MultiRateScheduler::new(),
+                smoother: SmoothedTelemetry::new(),
+                provider,
+                watcher,
+                graph,
+                expanded: false,
+                pinned_expanded: false,
+                tracking_mouse: false,
+                redraw_count: 0,
+                cpu_pct: 0.0,
+                ram_pct: 0.0,
+                ram_used_gb: 0.0,
+                ram_total_gb: 0.0,
+                battery_pct: None,
+                on_ac: true,
+                drives: Vec::new(),
+                health_state: HealthState::Calm,
+                status_text: String::new(),
+            };
+            s.refresh_tick(Instant::now());
+            s
+        }
+
+        fn refresh_tick(&mut self, now: Instant) -> bool {
+            let mut device_changed = false;
+            if let Some(w) = &self.watcher {
+                while let Some(ev) = w.recv() {
+                    if self.graph.apply_event(ev.clone()) {
+                        device_changed = true;
+                    }
+                    self.scheduler.push_device_event(ev);
+                }
+            }
+
+            let outcome = self.scheduler.tick(now, &self.provider);
+            let mut cpu_temp_c = None;
+
+            if outcome.fast_sampled || self.ram_total_gb <= 0.1 {
+                let raw_fast = self.provider.sample_fast();
+                let smoothed = self.smoother.smooth_fast(&raw_fast);
+                self.cpu_pct = smoothed.cpu_percent.clamp(0.0, 100.0);
+                self.ram_used_gb = smoothed.ram_used_mb / 1024.0;
+                self.ram_total_gb = (smoothed.ram_total_mb / 1024.0).max(0.1);
+                self.ram_pct = ((smoothed.ram_used_mb / smoothed.ram_total_mb.max(1.0)) * 100.0)
+                    .clamp(0.0, 100.0);
+            }
+
+            if outcome.thermal_sampled || self.battery_pct.is_none() {
+                let raw_th = self.provider.sample_thermal();
+                let smoothed = self.smoother.smooth_thermal(&raw_th);
+                self.battery_pct = smoothed.battery_percent;
+                self.on_ac = smoothed.on_ac_power;
+                cpu_temp_c = smoothed.cpu_temp_c;
+            }
+
+            if outcome.storage_sampled || self.drives.is_empty() {
+                let st = self.provider.sample_storage();
+                self.drives = st
+                    .drives
+                    .into_iter()
+                    .take(4)
+                    .map(|d| {
+                        let pct = if d.total_gb > 0.0 {
+                            (d.used_gb / d.total_gb) * 100.0
+                        } else {
+                            0.0
+                        };
+                        (d.name, d.used_gb, d.total_gb, pct >= 90.0)
+                    })
+                    .collect();
+            }
+
+            let low_storage = self.drives.iter().any(|d| d.3);
+            let (st, txt) = self
+                .persona
+                .resolve(self.cpu_pct, self.ram_pct, cpu_temp_c, low_storage);
+            let text_changed = self.health_state != st || self.status_text != txt;
+            self.health_state = st;
+            self.status_text = txt.to_string();
+
+            outcome.should_redraw || device_changed || text_changed
+        }
+    }
+
+    unsafe fn apply_window_geometry(hwnd: HWND, expanded: bool) {
+        let (w, h) = if expanded {
+            (EXPANDED_W, EXPANDED_H)
+        } else {
+            (CALM_W, CALM_H)
+        };
+        let screen_w = GetSystemMetrics(SM_CXSCREEN);
+        let x = (screen_w - w - MARGIN_RIGHT).max(8);
+        let y = MARGIN_TOP;
+        let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        let radius = if expanded { 18 } else { 20 };
+        let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, radius, radius);
+        if !rgn.is_null() {
+            let _ = SetWindowRgn(hwnd, rgn, 1);
+        }
+    }
+
+    unsafe fn draw_hairline_bar(
+        hdc: HDC,
+        rc: RECT,
+        pct: f32,
+        track_color: u32,
+        fill_color: u32,
+    ) {
+        let track_brush = CreateSolidBrush(track_color);
+        let _ = FillRect(hdc, &rc, track_brush);
+        let _ = DeleteObject(track_brush);
+
+        let w = rc.right - rc.left;
+        let fill_w = ((w as f32) * (pct.clamp(0.0, 100.0) / 100.0)).round() as i32;
+        if fill_w > 0 {
+            let fill_rc = RECT {
+                left: rc.left,
+                top: rc.top,
+                right: rc.left + fill_w.min(w),
+                bottom: rc.bottom,
+            };
+            let fill_brush = CreateSolidBrush(fill_color);
+            let _ = FillRect(hdc, &fill_rc, fill_brush);
+            let _ = DeleteObject(fill_brush);
+        }
+    }
+
+    unsafe fn paint(hwnd: HWND, s: &mut OverlayState) {
+        s.redraw_count += 1;
+        let mut ps: PAINTSTRUCT = mem::zeroed();
+        let hdc = BeginPaint(hwnd, &mut ps);
+        if hdc.is_null() {
+            return;
+        }
+
+        let (w, h) = if s.expanded {
+            (EXPANDED_W, EXPANDED_H)
+        } else {
+            (CALM_W, CALM_H)
+        };
+        let bg = s.theme.background.to_colorref();
+        let border = s.theme.border.to_colorref();
+        let surface = s.theme.surface.to_colorref();
+        let fg = s.theme.text_primary.to_colorref();
+        let muted = s.theme.text_muted.to_colorref();
+        let accent = s.theme.accent_for(s.health_state).to_colorref();
+
+        let bg_brush = CreateSolidBrush(bg);
+        let border_pen = CreatePen(PS_SOLID, 1, border);
+        let old_brush = SelectObject(hdc, bg_brush);
+        let old_pen = SelectObject(hdc, border_pen);
+        let radius = if s.expanded { 16 } else { 18 };
+        let _ = RoundRect(hdc, 0, 0, w, h, radius, radius);
+        SelectObject(hdc, old_brush);
+        SelectObject(hdc, old_pen);
+        let _ = DeleteObject(bg_brush);
+        let _ = DeleteObject(border_pen);
+
+        // Pulse status dot
+        let dot_brush = CreateSolidBrush(accent);
+        let dot_pen = CreatePen(PS_SOLID, 1, accent);
+        let ob = SelectObject(hdc, dot_brush);
+        let op = SelectObject(hdc, dot_pen);
+        let _ = Ellipse(hdc, 14, 15, 24, 25);
+        SelectObject(hdc, ob);
+        SelectObject(hdc, op);
+        let _ = DeleteObject(dot_brush);
+        let _ = DeleteObject(dot_pen);
+
+        // Three hairline indicators in Calm bar (CPU, RAM, Primary Drive)
+        let drive_pct = s
+            .drives
+            .first()
+            .map(|d| (d.1 / d.2.max(0.1)) * 100.0)
+            .unwrap_or(0.0);
+        draw_hairline_bar(
+            hdc,
+            RECT { left: 34, top: 13, right: 80, bottom: 16 },
+            s.cpu_pct,
+            surface,
+            accent,
+        );
+        draw_hairline_bar(
+            hdc,
+            RECT { left: 34, top: 19, right: 80, bottom: 22 },
+            s.ram_pct,
+            surface,
+            s.theme.accent_warn.to_colorref(),
+        );
+        draw_hairline_bar(
+            hdc,
+            RECT { left: 34, top: 25, right: 80, bottom: 28 },
+            drive_pct,
+            surface,
+            muted,
+        );
+
+        let _ = SetBkMode(hdc, TRANSPARENT);
+        let font_name = to_wide("Segoe UI");
+        let font_main = CreateFontW(
+            -13,
+            0,
+            0,
+            0,
+            FW_SEMIBOLD,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET,
+            0,
+            0,
+            CLEARTYPE_QUALITY,
+            0,
+            font_name.as_ptr(),
+        );
+        let font_sub = CreateFontW(
+            -11,
+            0,
+            0,
+            0,
+            FW_NORMAL,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET,
+            0,
+            0,
+            CLEARTYPE_QUALITY,
+            0,
+            font_name.as_ptr(),
+        );
+
+        let old_font = SelectObject(hdc, font_main);
+        let _ = SetTextColor(hdc, fg);
+        let headline = if s.status_text.is_empty() {
+            format!("CPU {:>2.0}%  RAM {:>2.0}%", s.cpu_pct, s.ram_pct)
+        } else {
+            s.status_text.clone()
+        };
+        let mut head_rc = RECT {
+            left: 88,
+            top: 8,
+            right: w - 14,
+            bottom: 32,
+        };
+        let head_w = to_wide(&headline);
+        let align = if s.persona.rtl && !s.status_text.is_empty() {
+            DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_RTLREADING
+        } else {
+            DT_SINGLELINE | DT_VCENTER | DT_LEFT
+        };
+        let _ = DrawTextW(hdc, head_w.as_ptr(), -1, &mut head_rc, align);
+
+        if s.expanded {
+            SelectObject(hdc, font_sub);
+            let _ = SetTextColor(hdc, muted);
+
+            let bat = match s.battery_pct {
+                Some(b) => format!("{:.0}% {}", b, if s.on_ac { "AC" } else { "BAT" }),
+                None => "AC".to_string(),
+            };
+            let lines = [
+                format!("CPU  {:>4.1}%   |   POWER  {}", s.cpu_pct, bat),
+                format!(
+                    "RAM  {:.1} / {:.1} GB ({:.0}%)",
+                    s.ram_used_gb, s.ram_total_gb, s.ram_pct
+                ),
+            ];
+            let mut y = 48;
+            for line in &lines {
+                let mut rc = RECT {
+                    left: 16,
+                    top: y,
+                    right: w - 16,
+                    bottom: y + 18,
+                };
+                let lw = to_wide(line);
+                let _ = DrawTextW(hdc, lw.as_ptr(), -1, &mut rc, DT_SINGLELINE | DT_LEFT);
+                y += 20;
+            }
+
+            // Storage rows
+            y += 4;
+            for (name, used, total, is_low) in s.drives.iter().take(3) {
+                let pct = (*used / total.max(0.1)) * 100.0;
+                let row = format!("{}  {:.0}/{:.0} GB", name, used, total);
+                let mut rc = RECT {
+                    left: 16,
+                    top: y,
+                    right: w - 16,
+                    bottom: y + 16,
+                };
+                let rw = to_wide(&row);
+                let _ = DrawTextW(hdc, rw.as_ptr(), -1, &mut rc, DT_SINGLELINE | DT_LEFT);
+                let bar_color = if *is_low {
+                    s.theme.accent_alert.to_colorref()
+                } else {
+                    accent
+                };
+                draw_hairline_bar(
+                    hdc,
+                    RECT {
+                        left: 150,
+                        top: y + 6,
+                        right: w - 16,
+                        bottom: y + 10,
+                    },
+                    pct,
+                    surface,
+                    bar_color,
+                );
+                y += 20;
+            }
+
+            // Connected Device Graph summary (0 Hz event-driven)
+            y += 6;
+            let mut summary = format!("DEVICES ({}):", s.graph.len());
+            for (kind, cnt) in s.graph.count_by_kind().iter().take(3) {
+                summary.push_str(&format!("  {} {}", cnt, kind));
+            }
+            let mut dev_rc = RECT {
+                left: 16,
+                top: y,
+                right: w - 16,
+                bottom: y + 18,
+            };
+            let dw = to_wide(&summary);
+            let _ = SetTextColor(hdc, fg);
+            let _ = DrawTextW(hdc, dw.as_ptr(), -1, &mut dev_rc, DT_SINGLELINE | DT_LEFT);
+
+            let footer = "Ctrl+Alt+Z toggle  |  Right-click or Esc exit";
+            let mut foot_rc = RECT {
+                left: 16,
+                top: h - 22,
+                right: w - 16,
+                bottom: h - 6,
+            };
+            let fw = to_wide(footer);
+            let _ = SetTextColor(hdc, muted);
+            let _ = DrawTextW(hdc, fw.as_ptr(), -1, &mut foot_rc, DT_SINGLELINE | DT_LEFT);
+        }
+
+        SelectObject(hdc, old_font);
+        let _ = DeleteObject(font_main);
+        let _ = DeleteObject(font_sub);
+        let _ = EndPaint(hwnd, &ps);
+    }
+
+    unsafe extern "system" fn wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        w_param: WPARAM,
+        l_param: LPARAM,
+    ) -> LRESULT {
+        match msg {
+            WM_ERASEBKGND => 1,
+            WM_PAINT => {
+                STATE.with(|cell| {
+                    if let Some(s) = cell.borrow_mut().as_mut() {
+                        paint(hwnd, s);
+                    }
+                });
+                0
+            }
+            WM_TIMER => {
+                if w_param == TIMER_EXIT {
+                    let _ = DestroyWindow(hwnd);
+                    return 0;
+                }
+                if w_param == TIMER_TICK {
+                    let should_redraw = STATE.with(|cell| {
+                        cell.borrow_mut()
+                            .as_mut()
+                            .map(|s| s.refresh_tick(Instant::now()))
+                            .unwrap_or(false)
+                    });
+                    if should_redraw {
+                        let _ = InvalidateRect(hwnd, ptr::null(), 0);
+                    }
+                }
+                0
+            }
+            WM_MOUSEMOVE => {
+                let mut need_resize = false;
+                STATE.with(|cell| {
+                    if let Some(s) = cell.borrow_mut().as_mut() {
+                        if !s.tracking_mouse {
+                            let mut tme = TRACKMOUSEEVENT {
+                                cb_size: mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                                dw_flags: TME_LEAVE,
+                                hwnd_track: hwnd,
+                                dw_hover_time: 0,
+                            };
+                            let _ = TrackMouseEvent(&mut tme);
+                            s.tracking_mouse = true;
+                        }
+                        if !s.expanded {
+                            s.expanded = true;
+                            need_resize = true;
+                        }
+                    }
+                });
+                if need_resize {
+                    apply_window_geometry(hwnd, true);
+                    let _ = InvalidateRect(hwnd, ptr::null(), 0);
+                }
+                0
+            }
+            WM_MOUSELEAVE => {
+                let mut need_resize = false;
+                STATE.with(|cell| {
+                    if let Some(s) = cell.borrow_mut().as_mut() {
+                        s.tracking_mouse = false;
+                        if s.expanded && !s.pinned_expanded {
+                            s.expanded = false;
+                            need_resize = true;
+                        }
+                    }
+                });
+                if need_resize {
+                    apply_window_geometry(hwnd, false);
+                    let _ = InvalidateRect(hwnd, ptr::null(), 0);
+                }
+                0
+            }
+            WM_HOTKEY if w_param as i32 == HOTKEY_TOGGLE => {
+                let mut now_expanded = false;
+                STATE.with(|cell| {
+                    if let Some(s) = cell.borrow_mut().as_mut() {
+                        s.pinned_expanded = !s.pinned_expanded;
+                        s.expanded = s.pinned_expanded;
+                        now_expanded = s.expanded;
+                    }
+                });
+                apply_window_geometry(hwnd, now_expanded);
+                let _ = InvalidateRect(hwnd, ptr::null(), 0);
+                0
+            }
+            WM_RBUTTONUP => {
+                let _ = DestroyWindow(hwnd);
+                0
+            }
+            WM_KEYDOWN if w_param == VK_ESCAPE => {
+                let _ = DestroyWindow(hwnd);
+                0
+            }
+            WM_DESTROY => {
+                let _ = KillTimer(hwnd, TIMER_TICK);
+                let _ = KillTimer(hwnd, TIMER_EXIT);
+                let _ = UnregisterHotKey(hwnd, HOTKEY_TOGGLE);
+                PostQuitMessage(0);
+                0
+            }
+            _ => DefWindowProcW(hwnd, msg, w_param, l_param),
+        }
+    }
+
+    pub fn run(persona: PersonaPack, theme: ThemePack, duration_secs: Option<u64>) {
+        let opacity = theme.opacity;
+        STATE.with(|cell| {
+            *cell.borrow_mut() = Some(OverlayState::new(persona, theme));
+        });
+
+        unsafe {
+            let hinst = GetModuleHandleW(ptr::null());
+            let class_name = to_wide("ZenPulseOverlayClass");
+            let wc = WNDCLASSW {
+                style: 0,
+                lpfn_wnd_proc: Some(wnd_proc),
+                cb_cls_extra: 0,
+                cb_wnd_extra: 0,
+                h_instance: hinst,
+                h_icon: ptr::null_mut(),
+                h_cursor: LoadCursorW(ptr::null_mut(), 32512 as *const u16), // IDC_ARROW
+                hbr_background: ptr::null_mut(),
+                lpsz_menu_name: ptr::null(),
+                lpsz_class_name: class_name.as_ptr(),
+            };
+            let _ = RegisterClassW(&wc);
+
+            let title = to_wide("Zen Pulse");
+            let hwnd = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
+                class_name.as_ptr(),
+                title.as_ptr(),
+                WS_POPUP | WS_VISIBLE,
+                0,
+                0,
+                CALM_W,
+                CALM_H,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                hinst,
+                ptr::null_mut(),
+            );
+            if hwnd.is_null() {
+                eprintln!("zen-pulse: failed to create Win32 overlay window");
+                return;
+            }
+
+            let _ = SetLayeredWindowAttributes(hwnd, 0, opacity, LWA_ALPHA);
+            apply_window_geometry(hwnd, false);
+            let _ = RegisterHotKey(hwnd, HOTKEY_TOGGLE, MOD_CONTROL | MOD_ALT, 'Z' as u32);
+            let _ = SetTimer(hwnd, TIMER_TICK, 1500, ptr::null_mut());
+            if let Some(secs) = duration_secs {
+                let ms = Duration::from_secs(secs).as_millis().min(u32::MAX as u128) as u32;
+                let _ = SetTimer(hwnd, TIMER_EXIT, ms.max(100), ptr::null_mut());
+            }
+
+            let mut msg: MSG = mem::zeroed();
+            while GetMessageW(&mut msg, ptr::null_mut(), 0, 0) > 0 {
+                let _ = TranslateMessage(&msg);
+                let _ = DispatchMessageW(&msg);
+            }
+        }
+
+        STATE.with(|cell| {
+            if let Some(s) = cell.borrow_mut().take() {
+                println!(
+                    r#"{{"status":"exited","persona":"{}","theme":"{}","redraws":{},"devices":{}}}"#,
+                    s.persona.id,
+                    s.theme.id,
+                    s.redraw_count,
+                    s.graph.len()
+                );
+            }
+        });
+    }
+}

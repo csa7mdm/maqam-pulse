@@ -1,0 +1,14 @@
+[meta]
+id = "washi-dark"
+name = "Washi Dark"
+
+[palette]
+background = "#181715"
+surface = "#22201D"
+border = "#35312C"
+text_primary = "#EAE4DA"
+text_muted = "#9B9387"
+accent_calm = "#7EA88C"
+accent_warn = "#D49B54"
+accent_alert = "#C8644B"
+opacity = "235"

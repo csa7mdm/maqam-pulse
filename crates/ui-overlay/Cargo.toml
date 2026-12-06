@@ -1,0 +1,15 @@
+[package]
+name = "ui-overlay"
+version = "0.1.0"
+edition = "2021"
+description = "Ultra-thin pure-Rust native Win32 Zen system health overlay"
+license = "AGPL-3.0-or-later"
+
+[[bin]]
+name = "zen-pulse"
+path = "src/main.rs"
+
+[dependencies]
+core-telemetry = { path = "../core-telemetry" }
+device-graph = { path = "../device-graph" }
+persona-engine = { path = "../persona-engine" }

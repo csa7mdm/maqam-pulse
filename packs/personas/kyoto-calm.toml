@@ -1,0 +1,13 @@
+[meta]
+id = "kyoto-calm"
+name = "Kyoto Calm"
+locale = "en"
+rtl = "false"
+
+[copy]
+calm = "still water"
+steady = "balanced"
+high_ram = "memory full"
+high_cpu = "heavy wind"
+high_temp = "warm stone"
+storage_low = "vessel full"

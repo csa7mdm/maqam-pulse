@@ -1,0 +1,13 @@
+[meta]
+id = "egyptian-zen"
+name = "Egyptian Zen"
+locale = "ar-EG"
+rtl = "true"
+
+[copy]
+calm = "الدنيا رايقة"
+steady = "في السليم"
+high_ram = "الجهاز بياخد نفسه بالعافية"
+high_cpu = "الشغل سخن شوية"
+high_temp = "اهدا شوية عليه"
+storage_low = "المساحة بتضيق"

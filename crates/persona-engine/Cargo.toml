@@ -1,0 +1,8 @@
+[package]
+name = "persona-engine"
+version = "0.1.0"
+edition = "2021"
+description = "Zero-dependency TOML persona & theme pack resolver for Zen Pulse"
+license = "AGPL-3.0-or-later"
+
+[dependencies]
