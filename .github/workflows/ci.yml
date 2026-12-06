@@ -1,0 +1,29 @@
+name: CI (3-OS Zero-Bloat Verification)
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Check Workspace
+        run: cargo check --workspace
+      - name: Run All Tests (incl. WCAG & Security Guards)
+        run: cargo test --workspace
+      - name: Clippy Strict (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Release Build
+        run: cargo build --release --workspace
+      - name: Live Bench Smoke (5s)
+        run: cargo run --release -p bench-harness -- --duration 5

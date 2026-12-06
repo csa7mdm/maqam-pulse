@@ -14,15 +14,17 @@ use device_graph::{
 use focus_audio::{PomodoroPhase, PomodoroTimer};
 use persona_engine::PersonaPack;
 use std::env;
+use std::fs;
 use std::io::{self, BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 struct McpConfig {
     http_addr: Option<String>,
     bearer_token: Option<String>,
+    unsafe_bind_all: bool,
     allow_actions: bool,
     persona_id: String,
     packs_root: Option<PathBuf>,
@@ -40,6 +42,7 @@ fn parse_args() -> McpConfig {
     let mut cfg = McpConfig {
         http_addr: None,
         bearer_token: env::var("ZEN_MCP_TOKEN").ok(),
+        unsafe_bind_all: false,
         allow_actions: false,
         persona_id: "egyptian-zen".to_string(),
         packs_root: Some(PathBuf::from("packs")),
@@ -55,6 +58,7 @@ fn parse_args() -> McpConfig {
                 i += 1;
                 cfg.bearer_token = Some(args[i].clone());
             }
+            "--unsafe-bind-all" => cfg.unsafe_bind_all = true,
             "--allow-actions" => cfg.allow_actions = true,
             "--persona" if i + 1 < args.len() => {
                 i += 1;
@@ -78,9 +82,60 @@ fn main() {
     }));
 
     if let Some(addr) = cfg.http_addr {
-        run_http(&addr, cfg.bearer_token.as_deref(), state);
+        if !cfg.unsafe_bind_all && !is_loopback_addr(&addr) {
+            eprintln!("zen-pulse-mcp: SECURITY REFUSAL — refusing non-loopback bind '{addr}'. Use 127.0.0.1:<port> or pass --unsafe-bind-all.");
+            std::process::exit(2);
+        }
+        let Some(tok) = cfg.bearer_token.as_deref().filter(|t| t.len() >= 12) else {
+            eprintln!("zen-pulse-mcp: SECURITY REFUSAL — HTTP mode requires --token (or ZEN_MCP_TOKEN) with >= 12 chars (fail-closed).");
+            std::process::exit(2);
+        };
+        run_http(&addr, tok, state);
     } else {
         run_stdio(state);
+    }
+}
+
+/// Constant-time byte comparison to prevent Bearer token timing side-channels.
+fn const_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn is_loopback_addr(addr: &str) -> bool {
+    let host = addr.rsplit_once(':').map(|(h, _)| h).unwrap_or(addr).trim();
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]" | "::1")
+}
+
+fn is_allowed_host_header(host: &str) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    let bare = h.rsplit_once(':').map(|(a, _)| a).unwrap_or(&h);
+    matches!(bare, "127.0.0.1" | "localhost" | "[::1]")
+}
+
+fn append_audit_log(tool: &str, ok: bool, dry_run: bool, msg: &str) {
+    let base = env::var("LOCALAPPDATA")
+        .or_else(|_| env::var("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| env::temp_dir());
+    let dir = base.join("zen-pulse");
+    let _ = fs::create_dir_all(&dir);
+    let path = dir.join("mcp-audit.jsonl");
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(
+            f,
+            r#"{{"tool":"{}","ok":{},"dry_run":{},"message":"{}"}}"#,
+            json_escape(tool),
+            ok,
+            dry_run,
+            json_escape(msg)
+        );
     }
 }
 
@@ -100,7 +155,7 @@ fn run_stdio(state: Arc<Mutex<ServerState>>) {
     }
 }
 
-fn run_http(addr: &str, token: Option<&str>, state: Arc<Mutex<ServerState>>) {
+fn run_http(addr: &str, token: &str, state: Arc<Mutex<ServerState>>) {
     let listener = match TcpListener::bind(addr) {
         Ok(l) => l,
         Err(e) => {
@@ -108,13 +163,23 @@ fn run_http(addr: &str, token: Option<&str>, state: Arc<Mutex<ServerState>>) {
             std::process::exit(1);
         }
     };
-    eprintln!("zen-pulse-mcp HTTP listening on http://{addr} (POST /mcp | GET /health)");
+    eprintln!("zen-pulse-mcp HTTP listening on http://{addr} (POST /mcp | GET /health | hardened)");
     for stream in listener.incoming().flatten() {
         handle_http_conn(stream, token, &state);
     }
 }
 
-fn handle_http_conn(mut stream: TcpStream, expected_token: Option<&str>, state: &Arc<Mutex<ServerState>>) {
+fn send_http(stream: &mut TcpStream, status: &str, body: &str) {
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+}
+
+fn handle_http_conn(mut stream: TcpStream, expected_token: &str, state: &Arc<Mutex<ServerState>>) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
     let mut buf = [0u8; 32_768];
     let Ok(n) = stream.read(&mut buf) else { return };
     if n == 0 {
@@ -127,52 +192,58 @@ fn handle_http_conn(mut stream: TcpStream, expected_token: Option<&str>, state: 
     let method = parts.next().unwrap_or("");
     let path = parts.next().unwrap_or("");
 
+    // DNS Rebinding & CSRF Origin defense
+    for line in req.lines().skip(1) {
+        if line.trim().is_empty() {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim().to_ascii_lowercase();
+            let val = v.trim();
+            if key == "host" && !is_allowed_host_header(val) {
+                send_http(&mut stream, "403 Forbidden", r#"{"error":"Forbidden: DNS rebinding Host rejected"}"#);
+                return;
+            }
+            if key == "origin" && !val.starts_with("http://127.0.0.1") && !val.starts_with("http://localhost") {
+                send_http(&mut stream, "403 Forbidden", r#"{"error":"Forbidden: Cross-origin CSRF rejected"}"#);
+                return;
+            }
+        }
+    }
+
     if method == "GET" && path == "/health" {
-        let body = r#"{"ok":true,"service":"zen-pulse-mcp","version":"0.2.0"}"#;
-        let _ = write!(
-            stream,
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            body.len(),
-            body
-        );
+        send_http(&mut stream, "200 OK", r#"{"ok":true,"service":"zen-pulse-mcp","version":"0.5.0","hardened":true}"#);
         return;
     }
 
-    if let Some(tok) = expected_token {
-        let expected_hdr = format!("authorization: bearer {}", tok.to_ascii_lowercase());
-        let authorized = req
-            .lines()
-            .any(|l| l.trim().to_ascii_lowercase() == expected_hdr);
-        if !authorized {
-            let body = r#"{"error":"Unauthorized: Bearer token required"}"#;
-            let _ = write!(
-                stream,
-                "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(),
-                body
-            );
-            return;
+    // Constant-time Bearer token check
+    let mut authorized = false;
+    for line in req.lines().skip(1) {
+        if line.trim().is_empty() {
+            break;
         }
+        if let Some((k, v)) = line.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("authorization") {
+                if let Some(provided) = v.trim().strip_prefix("Bearer ").or_else(|| v.trim().strip_prefix("bearer ")) {
+                    if const_time_eq(provided.trim().as_bytes(), expected_token.as_bytes()) {
+                        authorized = true;
+                    }
+                }
+            }
+        }
+    }
+    if !authorized {
+        send_http(&mut stream, "401 Unauthorized", r#"{"error":"Unauthorized: valid Bearer token required"}"#);
+        return;
     }
 
     if method == "POST" && path == "/mcp" {
         let body = req.split("\r\n\r\n").nth(1).unwrap_or("").trim();
         let resp = handle_jsonrpc(body, state)
             .unwrap_or_else(|| r#"{"jsonrpc":"2.0","id":null,"result":{}}"#.to_string());
-        let _ = write!(
-            stream,
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            resp.len(),
-            resp
-        );
+        send_http(&mut stream, "200 OK", &resp);
     } else {
-        let body = r#"{"error":"Not Found"}"#;
-        let _ = write!(
-            stream,
-            "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            body.len(),
-            body
-        );
+        send_http(&mut stream, "404 Not Found", r#"{"error":"Not Found"}"#);
     }
 }
 
@@ -405,6 +476,7 @@ fn dispatch_tool(name: &str, raw_req: &str, state: &Arc<Mutex<ServerState>>) -> 
             let cname = json_get_string(raw_req, "confirm_name").unwrap_or_default();
             let dry_run = json_get_bool(raw_req, "dry_run").unwrap_or(true);
             let res = kill_user_process(pid, &cname, dry_run);
+            append_audit_log("kill_user_process", res.ok, res.dry_run, &res.message);
             format!(
                 r#"{{"ok":{},"dry_run":{},"message":"{}"}}"#,
                 res.ok,
@@ -420,6 +492,7 @@ fn dispatch_tool(name: &str, raw_req: &str, state: &Arc<Mutex<ServerState>>) -> 
             let days = json_get_u64(raw_req, "min_age_days").unwrap_or(7);
             let dry_run = json_get_bool(raw_req, "dry_run").unwrap_or(true);
             let res = clean_temp_safe(days, dry_run);
+            append_audit_log("clean_temp_safe", res.ok, res.dry_run, &res.message);
             format!(
                 r#"{{"ok":{},"dry_run":{},"message":"{}"}}"#,
                 res.ok,
@@ -541,5 +614,17 @@ mod tests {
         )
         .unwrap();
         assert!(snap.contains("ram_total_mb"));
+    }
+
+    #[test]
+    fn security_hardening_guards() {
+        assert!(const_time_eq(b"secret_token_1234", b"secret_token_1234"));
+        assert!(!const_time_eq(b"secret_token_1234", b"secret_token_1235"));
+        assert!(is_loopback_addr("127.0.0.1:7422"));
+        assert!(is_loopback_addr("localhost:7422"));
+        assert!(!is_loopback_addr("0.0.0.0:7422"));
+        assert!(!is_loopback_addr("192.168.1.5:7422"));
+        assert!(is_allowed_host_header("127.0.0.1:7422"));
+        assert!(!is_allowed_host_header("evil-rebind.com:7422"));
     }
 }

@@ -1,0 +1,29 @@
+PackageIdentifier: Maqam.ZenPulse
+PackageVersion: 0.5.0
+PackageLocale: en-US
+Publisher: Maqam
+PublisherUrl: https://github.com/maqam-dev/zen-pulse
+PackageName: Zen Pulse
+PackageUrl: https://github.com/maqam-dev/zen-pulse
+License: AGPL-3.0-or-later
+ShortDescription: Ultra-lightweight pure-Rust Win11 Acrylic system health overlay, Pomodoro DSP, and <10ms local MCP server (0.00% idle CPU).
+Tags:
+  - rust
+  - system-monitor
+  - mcp
+  - pomodoro
+  - overlay
+  - calm-technology
+Installers:
+  - Architecture: x64
+    InstallerType: zip
+    NestedInstallerType: portable
+    NestedInstallerFiles:
+      - RelativeFilePath: zen-pulse.exe
+        PortableCommandAlias: zen-pulse
+      - RelativeFilePath: zen-pulse-mcp.exe
+        PortableCommandAlias: zen-pulse-mcp
+    InstallerUrl: https://github.com/maqam-dev/zen-pulse/releases/download/v0.5.0/zen-pulse-v0.5.0-windows-x64-portable.zip
+    InstallerSha256: REPLACE_WITH_RELEASE_SHA256
+ManifestType: singleton
+ManifestVersion: 1.6.0

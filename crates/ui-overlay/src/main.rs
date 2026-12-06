@@ -93,6 +93,21 @@ fn rgb_hex(c: persona_engine::Rgb) -> String {
     format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b)
 }
 
+fn xml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 8);
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn write_share_card(path: &PathBuf, persona: &PersonaPack, theme: &ThemePack, soundscape: &str) {
     let provider = WindowsTelemetryProvider;
     let fast = provider.sample_fast();
@@ -132,16 +147,16 @@ fn write_share_card(path: &PathBuf, persona: &PersonaPack, theme: &ThemePack, so
         fg = fg,
         muted = muted,
         surface = surface,
-        persona_name = persona.name,
-        persona_id = persona.id,
-        theme_id = theme.id,
-        copy = copy,
+        persona_name = xml_escape(&persona.name),
+        persona_id = xml_escape(&persona.id),
+        theme_id = xml_escape(&theme.id),
+        copy = xml_escape(copy),
         cpu = fast.cpu_percent,
         ram_used = fast.ram_used_mb / 1024.0,
         ram_tot = fast.ram_total_mb / 1024.0,
         ram_pct = ram_pct,
         devices = devices,
-        soundscape = soundscape
+        soundscape = xml_escape(soundscape)
     );
 
     let _ = fs::write(path, svg);
@@ -201,7 +216,6 @@ mod win32_overlay {
     type HPEN = *mut c_void;
     type HFONT = *mut c_void;
     type HGDIOBJ = *mut c_void;
-    type HRGN = *mut c_void;
     type HCURSOR = *mut c_void;
     type HMENU = *mut c_void;
     type WPARAM = usize;
@@ -243,6 +257,15 @@ mod win32_overlay {
     const SW_HIDE: i32 = 0;
     const SW_SHOWNORMAL: i32 = 1;
     const IDI_APPLICATION: usize = 32512;
+    // Windows 11 DWM Modern Material Constants
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+    const DWMWCP_ROUND: u32 = 2;
+    const DWMSBT_TRANSIENTWINDOW: u32 = 3; // Win11 Native Acrylic Frosted Glass
+    const SRCCOPY: u32 = 0x00CC_0020;
+    const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: isize = -4;
 
     const HTCAPTION: WPARAM = 2;
     const VK_ESCAPE: usize = 0x1B;
@@ -363,6 +386,16 @@ mod win32_overlay {
         sz_tip: [u16; 128],
     }
 
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: HWND,
+            dw_attribute: u32,
+            pv_attribute: *const c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+
     #[link(name = "shell32")]
     extern "system" {
         fn Shell_NotifyIconW(dw_message: u32, lp_data: *const NOTIFYICONDATAW) -> BOOL;
@@ -409,7 +442,6 @@ mod win32_overlay {
             u_flags: u32,
         ) -> BOOL;
         fn GetWindowRect(hwnd: HWND, lp_rect: *mut RECT) -> BOOL;
-        fn SetWindowRgn(hwnd: HWND, h_rgn: HRGN, b_redraw: BOOL) -> i32;
         fn GetSystemMetrics(n_index: i32) -> i32;
         fn DefWindowProcW(hwnd: HWND, msg: u32, w_param: WPARAM, l_param: LPARAM) -> LRESULT;
         fn GetMessageW(lp_msg: *mut MSG, hwnd: HWND, min: u32, max: u32) -> BOOL;
@@ -429,6 +461,7 @@ mod win32_overlay {
         fn UnregisterHotKey(hwnd: HWND, id: i32) -> BOOL;
         fn LoadCursorW(h_instance: HINSTANCE, lp_cursor_name: *const u16) -> HCURSOR;
         fn LoadIconW(h_instance: HINSTANCE, lp_icon_name: *const u16) -> HICON;
+        fn SetProcessDpiAwarenessContext(value: isize) -> BOOL;
         fn ReleaseCapture() -> BOOL;
         fn SendMessageW(hwnd: HWND, msg: u32, w_param: WPARAM, l_param: LPARAM) -> LRESULT;
         fn GetCursorPos(lp_point: *mut POINT) -> BOOL;
@@ -453,7 +486,6 @@ mod win32_overlay {
     extern "system" {
         fn CreateSolidBrush(color: u32) -> HBRUSH;
         fn CreatePen(i_style: i32, c_width: i32, color: u32) -> HPEN;
-        fn CreateRoundRectRgn(x1: i32, y1: i32, x2: i32, y2: i32, w: i32, h: i32) -> HRGN;
         fn Ellipse(hdc: HDC, left: i32, top: i32, right: i32, bottom: i32) -> BOOL;
         fn RoundRect(hdc: HDC, left: i32, top: i32, right: i32, bottom: i32, w: i32, h: i32) -> BOOL;
         fn SelectObject(hdc: HDC, h: HGDIOBJ) -> HGDIOBJ;
@@ -462,6 +494,20 @@ mod win32_overlay {
         fn SetTextColor(hdc: HDC, color: u32) -> u32;
         fn MoveToEx(hdc: HDC, x: i32, y: i32, lppt: *mut POINT) -> BOOL;
         fn LineTo(hdc: HDC, x: i32, y: i32) -> BOOL;
+        fn CreateCompatibleDC(hdc: HDC) -> HDC;
+        fn CreateCompatibleBitmap(hdc: HDC, cx: i32, cy: i32) -> HGDIOBJ;
+        fn BitBlt(
+            hdc: HDC,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            hdc_src: HDC,
+            x1: i32,
+            y1: i32,
+            rop: u32,
+        ) -> BOOL;
+        fn DeleteDC(hdc: HDC) -> BOOL;
         fn CreateFontW(
             c_height: i32,
             c_width: i32,
@@ -874,6 +920,40 @@ mod win32_overlay {
         }
     }
 
+    unsafe fn apply_dwm_luxury_surface(hwnd: HWND, theme: &ThemePack) {
+        let dark_mode: i32 = if theme.background.relative_luminance() < 0.4 { 1 } else { 0 };
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &dark_mode as *const i32 as *const c_void,
+            mem::size_of::<i32>() as u32,
+        );
+        // Hardware-antialiased rounded corners + native Win11 drop shadow (replaces jagged GDI Rgn!)
+        let corner: u32 = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner as *const u32 as *const c_void,
+            mem::size_of::<u32>() as u32,
+        );
+        // Native Win11 Acrylic Frosted Glass backdrop (0% CPU, GPU-composited by DWM)
+        let backdrop: u32 = DWMSBT_TRANSIENTWINDOW;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            &backdrop as *const u32 as *const c_void,
+            mem::size_of::<u32>() as u32,
+        );
+        // Crisp 1px Milanese hairline border matching the active theme
+        let border_col: u32 = theme.border.to_colorref();
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            &border_col as *const u32 as *const c_void,
+            mem::size_of::<u32>() as u32,
+        );
+    }
+
     unsafe fn apply_window_geometry(hwnd: HWND, s: &mut OverlayState) {
         let (w, h) = if s.expanded {
             (EXPANDED_W, EXPANDED_H)
@@ -884,11 +964,7 @@ mod win32_overlay {
         let x = s.pos_x.min(screen_w - w - 8).max(8);
         let y = s.pos_y.max(8);
         let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        let radius = if s.expanded { 20 } else { 22 };
-        let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, radius, radius);
-        if !rgn.is_null() {
-            let _ = SetWindowRgn(hwnd, rgn, 1);
-        }
+        apply_dwm_luxury_surface(hwnd, &s.theme);
     }
 
     unsafe fn draw_hairline_bar(
@@ -952,8 +1028,8 @@ mod win32_overlay {
         s.last_drawn_cpu = s.cpu_pct;
         s.last_drawn_ram = s.ram_pct;
         let mut ps: PAINTSTRUCT = mem::zeroed();
-        let hdc = BeginPaint(hwnd, &mut ps);
-        if hdc.is_null() {
+        let screen_hdc = BeginPaint(hwnd, &mut ps);
+        if screen_hdc.is_null() {
             return;
         }
 
@@ -962,6 +1038,21 @@ mod win32_overlay {
         } else {
             (CALM_W, CALM_H)
         };
+
+        // Flicker-free double-buffered offscreen DC
+        let mem_dc = CreateCompatibleDC(screen_hdc);
+        let mem_bmp = CreateCompatibleBitmap(screen_hdc, w, h);
+        let old_bmp = if !mem_dc.is_null() && !mem_bmp.is_null() {
+            SelectObject(mem_dc, mem_bmp)
+        } else {
+            ptr::null_mut()
+        };
+        let hdc = if !mem_dc.is_null() && !mem_bmp.is_null() {
+            mem_dc
+        } else {
+            screen_hdc
+        };
+
         let bg = s.theme.background.to_colorref();
         let border = s.theme.border.to_colorref();
         let surface = s.theme.surface.to_colorref();
@@ -970,16 +1061,10 @@ mod win32_overlay {
         let accent = s.theme.accent_for(s.health_state).to_colorref();
         let warn_c = s.theme.accent_warn.to_colorref();
 
+        let full_rc = RECT { left: 0, top: 0, right: w, bottom: h };
         let bg_brush = CreateSolidBrush(bg);
-        let border_pen = CreatePen(PS_SOLID, 1, border);
-        let old_brush = SelectObject(hdc, bg_brush);
-        let old_pen = SelectObject(hdc, border_pen);
-        let radius = if s.expanded { 18 } else { 20 };
-        let _ = RoundRect(hdc, 0, 0, w, h, radius, radius);
-        SelectObject(hdc, old_brush);
-        SelectObject(hdc, old_pen);
+        let _ = FillRect(hdc, &full_rc, bg_brush);
         let _ = DeleteObject(bg_brush);
-        let _ = DeleteObject(border_pen);
 
         // Pulse status dot
         let dot_color = if !s.net_ok { warn_c } else { accent };
@@ -1270,6 +1355,13 @@ mod win32_overlay {
         SelectObject(hdc, old_font);
         let _ = DeleteObject(font_main);
         let _ = DeleteObject(font_sub);
+
+        if !mem_dc.is_null() && !mem_bmp.is_null() {
+            let _ = BitBlt(screen_hdc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
+            SelectObject(mem_dc, old_bmp);
+            let _ = DeleteObject(mem_bmp);
+            let _ = DeleteDC(mem_dc);
+        }
         let _ = EndPaint(hwnd, &ps);
     }
 
@@ -1366,10 +1458,10 @@ mod win32_overlay {
                         s.toggle_audio();
                         need_paint = true;
                     }
-                    CMD_THEME_NILE => { s.set_theme("nile-dusk"); need_paint = true; }
-                    CMD_THEME_SIWA => { s.set_theme("siwa-linen"); need_paint = true; }
-                    CMD_THEME_WASHI => { s.set_theme("washi-dark"); need_paint = true; }
-                    CMD_THEME_CAIRO => { s.set_theme("cairo-sand"); need_paint = true; }
+                    CMD_THEME_NILE => { s.set_theme("nile-dusk"); apply_dwm_luxury_surface(hwnd, &s.theme); need_paint = true; }
+                    CMD_THEME_SIWA => { s.set_theme("siwa-linen"); apply_dwm_luxury_surface(hwnd, &s.theme); need_paint = true; }
+                    CMD_THEME_WASHI => { s.set_theme("washi-dark"); apply_dwm_luxury_surface(hwnd, &s.theme); need_paint = true; }
+                    CMD_THEME_CAIRO => { s.set_theme("cairo-sand"); apply_dwm_luxury_surface(hwnd, &s.theme); need_paint = true; }
                     CMD_PERSONA_EG => { s.set_persona("egyptian-zen"); need_paint = true; }
                     CMD_PERSONA_KYOTO => { s.set_persona("kyoto-calm"); need_paint = true; }
                     CMD_PERSONA_DATA => { s.set_persona("pure-data"); need_paint = true; }
@@ -1490,6 +1582,7 @@ mod win32_overlay {
                                     _ => "nile-dusk",
                                 };
                                 s.set_theme(next);
+                                apply_dwm_luxury_surface(hwnd, &s.theme);
                                 changed = true;
                             } else if x < 298 {
                                 s.pinned_expanded = !s.pinned_expanded;
@@ -1648,6 +1741,7 @@ mod win32_overlay {
         });
 
         unsafe {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let hinst = GetModuleHandleW(ptr::null());
             let class_name = to_wide("ZenPulseOverlayClass");
             let wc = WNDCLASSW {

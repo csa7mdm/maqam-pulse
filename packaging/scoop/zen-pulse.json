@@ -1,0 +1,19 @@
+{
+  "version": "0.5.0",
+  "description": "Ultra-lightweight pure-Rust Win11 Acrylic system health overlay, Pomodoro DSP, and <10ms local MCP server (0.00% idle CPU).",
+  "homepage": "https://github.com/maqam-dev/zen-pulse",
+  "license": "AGPL-3.0-or-later",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/maqam-dev/zen-pulse/releases/download/v0.5.0/zen-pulse-v0.5.0-windows-x64-portable.zip",
+      "hash": "REPLACE_WITH_RELEASE_SHA256"
+    }
+  },
+  "bin": [
+    "zen-pulse.exe",
+    "zen-pulse-mcp.exe"
+  ],
+  "shortcuts": [
+    ["zen-pulse.exe", "Zen Pulse"]
+  ]
+}

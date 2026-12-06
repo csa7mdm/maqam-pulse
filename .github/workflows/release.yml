@@ -1,0 +1,47 @@
+name: Release (3-OS Binaries + SHA256SUMS)
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows-x64
+            ext: .exe
+          - os: macos-latest
+            target: macos-arm64
+            ext: ""
+          - os: ubuntu-latest
+            target: linux-x64
+            ext: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Release Binaries
+        run: cargo build --release --workspace
+      - name: Package Portable Archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\build-release.ps1 -Version "${{ github.ref_name }}"
+          Get-FileHash dist\*.zip -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path -Leaf $_.Path)" } | Set-Content dist\SHA256SUMS-windows.txt
+      - name: Package Portable Tarball (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p dist/pkg
+          cp target/release/zen-pulse target/release/zen-pulse-mcp dist/pkg/
+          cp -r packs studio LICENSE dist/pkg/
+          tar -czf "dist/zen-pulse-${{ github.ref_name }}-${{ matrix.target }}.tar.gz" -C dist/pkg .
+          shasum -a 256 "dist/zen-pulse-${{ github.ref_name }}-${{ matrix.target }}.tar.gz" > "dist/SHA256SUMS-${{ matrix.target }}.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/*
