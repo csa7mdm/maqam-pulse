@@ -48,7 +48,23 @@ if ($Startup) {
     Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "ZenPulse" -Value "`"$InstallDir\zen-pulse.exe`""
 }
 
-Write-Output "Installed Zen Pulse cleanly to: $InstallDir"
+Write-Output "=============================================="
+Write-Output "  Zen Pulse installed cleanly to: $InstallDir"
+Write-Output "=============================================="
 Write-Output "Start Menu: Zen Pulse | Zen Pulse Studio"
-Write-Output "MCP Binary: $InstallDir\zen-pulse-mcp.exe"
+Write-Output "System Tray: Right-click the tray icon anytime for Menu, Studio & Exit."
 if ($Startup) { Write-Output "Auto-start on login: ENABLED" }
+Write-Output ""
+Write-Output "=== AI & MCP READY (Claude / Antigravity / Cursor / ChatGPT) ==="
+Write-Output "MCP Binary: $InstallDir\zen-pulse-mcp.exe"
+$clients = @()
+if (Test-Path "$env:USERPROFILE\.claude") { $clients += "Claude Code/Desktop" }
+if (Test-Path "$env:USERPROFILE\.gemini\antigravity") { $clients += "Antigravity" }
+if (Test-Path "$env:USERPROFILE\.config\opencode") { $clients += "OpenCode" }
+if (Test-Path "$env:USERPROFILE\.cursor") { $clients += "Cursor" }
+if ($clients.Count -gt 0) {
+    Write-Output "Detected AI clients on this PC: $($clients -join ', ')"
+}
+Write-Output "Opening Zen Pulse Studio & MCP Connect Guide..."
+Start-Process "$InstallDir\studio\index.html"
+Start-Process "$InstallDir\zen-pulse.exe"

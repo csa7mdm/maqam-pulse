@@ -188,13 +188,13 @@ mod win32_overlay {
     use std::cell::RefCell;
     use std::ffi::c_void;
     use std::mem;
-    use std::process::Command;
     use std::ptr;
     use std::time::{Duration, Instant};
 
     type HWND = *mut c_void;
     type HDC = *mut c_void;
     type HINSTANCE = *mut c_void;
+    type HICON = *mut c_void;
     type HBRUSH = *mut c_void;
     type HPEN = *mut c_void;
     type HFONT = *mut c_void;
@@ -231,6 +231,15 @@ mod win32_overlay {
     const WM_RBUTTONUP: u32 = 0x0205;
     const WM_MOUSELEAVE: u32 = 0x02A3;
     const WM_HOTKEY: u32 = 0x0312;
+    const WM_TRAYICON: u32 = 0x8001; // WM_APP + 1
+
+    const NIM_ADD: u32 = 0x0000_0000;
+    const NIM_DELETE: u32 = 0x0000_0002;
+    const NIF_MESSAGE: u32 = 0x0000_0001;
+    const NIF_ICON: u32 = 0x0000_0002;
+    const NIF_TIP: u32 = 0x0000_0004;
+    const SW_SHOWNORMAL: i32 = 1;
+    const IDI_APPLICATION: usize = 32512;
 
     const HTCAPTION: WPARAM = 2;
     const VK_ESCAPE: usize = 0x1B;
@@ -258,6 +267,8 @@ mod win32_overlay {
     const CMD_PERSONA_DATA: i32 = 303;
     const CMD_STUDIO: i32 = 401;
     const CMD_GUIDE: i32 = 402;
+    const CMD_MCP_SETUP: i32 = 403;
+    const CMD_HELP: i32 = 404;
     const CMD_EXIT: i32 = 999;
 
     const TME_LEAVE: u32 = 0x0000_0002;
@@ -338,6 +349,30 @@ mod win32_overlay {
         dw_hover_time: u32,
     }
 
+    #[repr(C)]
+    struct NOTIFYICONDATAW {
+        cb_size: u32,
+        hwnd: HWND,
+        u_id: u32,
+        u_flags: u32,
+        u_callback_message: u32,
+        h_icon: HICON,
+        sz_tip: [u16; 128],
+    }
+
+    #[link(name = "shell32")]
+    extern "system" {
+        fn Shell_NotifyIconW(dw_message: u32, lp_data: *const NOTIFYICONDATAW) -> BOOL;
+        fn ShellExecuteW(
+            hwnd: HWND,
+            lp_operation: *const u16,
+            lp_file: *const u16,
+            lp_parameters: *const u16,
+            lp_directory: *const u16,
+            n_show_cmd: i32,
+        ) -> isize;
+    }
+
     #[link(name = "kernel32")]
     extern "system" {
         fn GetModuleHandleW(lp_module_name: *const u16) -> HINSTANCE;
@@ -390,6 +425,7 @@ mod win32_overlay {
         fn RegisterHotKey(hwnd: HWND, id: i32, fs_modifiers: u32, vk: u32) -> BOOL;
         fn UnregisterHotKey(hwnd: HWND, id: i32) -> BOOL;
         fn LoadCursorW(h_instance: HINSTANCE, lp_cursor_name: *const u16) -> HCURSOR;
+        fn LoadIconW(h_instance: HINSTANCE, lp_icon_name: *const u16) -> HICON;
         fn ReleaseCapture() -> BOOL;
         fn SendMessageW(hwnd: HWND, msg: u32, w_param: WPARAM, l_param: LPARAM) -> LRESULT;
         fn GetCursorPos(lp_point: *mut POINT) -> BOOL;
@@ -502,22 +538,74 @@ mod win32_overlay {
         let _ = fs::write(p, "1");
     }
 
-    fn open_studio() {
-        let studio = PathBuf::from("studio").join("index.html");
-        let target = if studio.exists() {
-            studio
-        } else if let Ok(exe) = env::current_exe() {
-            exe.parent()
-                .and_then(|p| p.parent())
-                .and_then(|p| p.parent())
-                .map(|root| root.join("studio").join("index.html"))
-                .unwrap_or(studio)
-        } else {
-            studio
-        };
-        let _ = Command::new("cmd")
-            .args(["/C", "start", "", &target.to_string_lossy()])
-            .spawn();
+    fn resolve_studio_path() -> Option<PathBuf> {
+        let cwd_candidate = PathBuf::from("studio").join("index.html");
+        if cwd_candidate.is_file() {
+            return Some(cwd_candidate);
+        }
+        if let Ok(exe) = env::current_exe() {
+            let mut dir = exe.parent();
+            for _ in 0..4 {
+                if let Some(d) = dir {
+                    let cand = d.join("studio").join("index.html");
+                    if cand.is_file() {
+                        return Some(cand);
+                    }
+                    dir = d.parent();
+                }
+            }
+        }
+        None
+    }
+
+    /// Native Win32 ShellExecuteW — ZERO black cmd window, opens directly in default browser!
+    fn open_studio_native(hwnd: HWND, hash_section: &str) {
+        if let Some(path) = resolve_studio_path() {
+            let url = if hash_section.is_empty() {
+                path.to_string_lossy().to_string()
+            } else {
+                format!(
+                    "file:///{}#{}",
+                    path.to_string_lossy().replace('\\', "/"),
+                    hash_section
+                )
+            };
+            let op = to_wide("open");
+            let target = to_wide(&url);
+            unsafe {
+                let _ = ShellExecuteW(
+                    hwnd,
+                    op.as_ptr(),
+                    target.as_ptr(),
+                    ptr::null(),
+                    ptr::null(),
+                    SW_SHOWNORMAL,
+                );
+            }
+        }
+    }
+
+    unsafe fn add_tray_icon(hwnd: HWND) {
+        let mut nid: NOTIFYICONDATAW = mem::zeroed();
+        nid.cb_size = mem::size_of::<NOTIFYICONDATAW>() as u32;
+        nid.hwnd = hwnd;
+        nid.u_id = 1;
+        nid.u_flags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        nid.u_callback_message = WM_TRAYICON;
+        nid.h_icon = LoadIconW(ptr::null_mut(), IDI_APPLICATION as *const u16);
+        let tip = "Zen Pulse — Calm Health, Focus & MCP (Right-click for Menu)";
+        for (i, ch) in tip.encode_utf16().take(127).enumerate() {
+            nid.sz_tip[i] = ch;
+        }
+        let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+    }
+
+    unsafe fn remove_tray_icon(hwnd: HWND) {
+        let mut nid: NOTIFYICONDATAW = mem::zeroed();
+        nid.cb_size = mem::size_of::<NOTIFYICONDATAW>() as u32;
+        nid.hwnd = hwnd;
+        nid.u_id = 1;
+        let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
     }
 
     impl OverlayState {
@@ -960,9 +1048,9 @@ mod win32_overlay {
             s.status_text.clone()
         };
         let mut head_rc = RECT {
-            left: 88,
+            left: 98,
             top: 9,
-            right: w - 16,
+            right: if s.expanded { w - 34 } else { w - 16 },
             bottom: 35,
         };
         let head_w = to_wide(&headline);
@@ -972,6 +1060,14 @@ mod win32_overlay {
             DT_SINGLELINE | DT_VCENTER | DT_LEFT
         };
         let _ = DrawTextW(hdc, head_w.as_ptr(), -1, &mut head_rc, align);
+
+        // Visible OS-standard Close (×) button on top-right when expanded
+        if s.expanded {
+            let mut xrc = RECT { left: w - 28, top: 10, right: w - 8, bottom: 32 };
+            let _ = SetTextColor(hdc, muted);
+            let xw = to_wide("×");
+            let _ = DrawTextW(hdc, xw.as_ptr(), -1, &mut xrc, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        }
 
         if s.expanded {
             SelectObject(hdc, font_sub);
@@ -1084,15 +1180,14 @@ mod win32_overlay {
                 let _ = DrawTextW(hdc, dw.as_ptr(), -1, &mut dev_rc, DT_SINGLELINE | DT_LEFT);
 
                 let pomo_txt = format!(
-                    "Focus: {} ({})  ·  Theme: {}  ·  Drag bar / R-click Menu",
+                    "Focus: {} ({})  ·  MCP: Ready (R-click to Connect AI)",
                     match s.pomodoro.phase {
                         PomodoroPhase::Idle => "idle",
                         PomodoroPhase::Focus => "active",
                         PomodoroPhase::ShortBreak => "break",
                         PomodoroPhase::Paused => "paused",
                     },
-                    s.pomodoro.remaining_mm_ss(),
-                    s.theme.id
+                    s.pomodoro.remaining_mm_ss()
                 );
                 let mut prc = RECT { left: 16, top: y + 20, right: w - 16, bottom: y + 36 };
                 let pw = to_wide(&pomo_txt);
@@ -1195,8 +1290,10 @@ mod win32_overlay {
         add(CMD_PERSONA_KYOTO, "Persona: Kyoto Calm");
         add(CMD_PERSONA_DATA, "Persona: Pure Data (Numbers Only)");
         sep();
-        add(CMD_STUDIO, "Open Theme & Charm Studio (Browser)");
-        add(CMD_GUIDE, "Show Quick Guide & AI Setup");
+        add(CMD_STUDIO, "Open Theme & Charm Studio");
+        add(CMD_MCP_SETUP, "Connect AI / MCP (Claude, Antigravity, ChatGPT)");
+        add(CMD_GUIDE, "Show Quick Guide Inside Card");
+        add(CMD_HELP, "Help, Shortcuts & Support");
         sep();
         add(CMD_EXIT, "Exit Zen Pulse");
 
@@ -1221,7 +1318,15 @@ mod win32_overlay {
             return;
         }
         if cmd == CMD_STUDIO {
-            open_studio();
+            open_studio_native(hwnd, "");
+            return;
+        }
+        if cmd == CMD_MCP_SETUP {
+            open_studio_native(hwnd, "mcp");
+            return;
+        }
+        if cmd == CMD_HELP {
+            open_studio_native(hwnd, "help");
             return;
         }
 
@@ -1256,7 +1361,7 @@ mod win32_overlay {
                         capture_current_pos(hwnd, s);
                         s.pinned_expanded = true;
                         s.expanded = true;
-                        s.show_onboarding = !s.show_onboarding;
+                        s.show_onboarding = true;
                         need_geom = true;
                         need_paint = true;
                     }
@@ -1314,7 +1419,18 @@ mod win32_overlay {
                 0
             }
             WM_LBUTTONDOWN => {
+                let x = (l_param & 0xFFFF) as i16 as i32;
                 let y = ((l_param >> 16) & 0xFFFF) as i16 as i32;
+                let is_close_x = STATE.with(|c| {
+                    c.borrow()
+                        .as_ref()
+                        .map(|s| s.expanded && x >= EXPANDED_W - 32 && y <= 34)
+                        .unwrap_or(false)
+                });
+                if is_close_x {
+                    let _ = DestroyWindow(hwnd);
+                    return 0;
+                }
                 let is_button_row = STATE.with(|c| {
                     c.borrow()
                         .as_ref()
@@ -1445,11 +1561,31 @@ mod win32_overlay {
                 show_context_menu(hwnd);
                 0
             }
+            WM_TRAYICON => {
+                let ev = (l_param & 0xFFFF) as u32;
+                if ev == WM_RBUTTONUP {
+                    show_context_menu(hwnd);
+                } else if ev == WM_LBUTTONUP {
+                    STATE.with(|cell| {
+                        if let Some(s) = cell.borrow_mut().as_mut() {
+                            capture_current_pos(hwnd, s);
+                            s.pinned_expanded = !s.pinned_expanded;
+                            s.expanded = s.pinned_expanded;
+                            sync_quiet_fade(hwnd, s);
+                            apply_window_geometry(hwnd, s);
+                        }
+                    });
+                    let _ = SetForegroundWindow(hwnd);
+                    let _ = InvalidateRect(hwnd, ptr::null(), 0);
+                }
+                0
+            }
             WM_KEYDOWN if w_param == VK_ESCAPE => {
                 let _ = DestroyWindow(hwnd);
                 0
             }
             WM_DESTROY => {
+                remove_tray_icon(hwnd);
                 let _ = KillTimer(hwnd, TIMER_TICK);
                 let _ = KillTimer(hwnd, TIMER_EXIT);
                 let _ = UnregisterHotKey(hwnd, HOTKEY_TOGGLE);
@@ -1524,6 +1660,7 @@ mod win32_overlay {
             }
 
             let _ = SetLayeredWindowAttributes(hwnd, 0, opacity, LWA_ALPHA);
+            add_tray_icon(hwnd);
             STATE.with(|c| {
                 if let Some(s) = c.borrow_mut().as_mut() {
                     apply_window_geometry(hwnd, s);

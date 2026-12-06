@@ -158,10 +158,46 @@
       </div>
 
       <pre id="tomlOut"></pre>
+
+      <!-- AI & MCP Integration Hub (#mcp) -->
+      <div id="mcp" class="card" style="width:100%;max-width:560px;background:#101720;border-color:#243447;color:#F2EDE4;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong style="font-size:15px;color:#68D3C8;">AI &amp; MCP Integrations (Claude · Antigravity · ChatGPT · Cursor)</strong>
+          <button class="primary" onclick="copyMcp()">Copy MCP JSON</button>
+        </div>
+        <div style="font-size:12px;color:#94A3B8;line-height:1.5;">
+          Plug <code>zen-pulse-mcp.exe</code> into your favorite AI client for instant (&lt;10ms) local health checks, RAM hog detection, port audits, and Pomodoro focus control.
+        </div>
+        <pre id="mcpJson" style="margin-top:4px;">{
+  "mcpServers": {
+    "zen-pulse": {
+      "command": "%LOCALAPPDATA%\\ZenPulse\\zen-pulse-mcp.exe",
+      "args": ["--persona", "egyptian-zen"]
+    }
+  }
+}</pre>
+        <div style="font-size:11.5px;color:#94A3B8;">For <strong>ChatGPT Apps (HTTP)</strong>: run <code>zen-pulse-mcp.exe --http 127.0.0.1:7422 --token YOUR_SECRET</code></div>
+      </div>
+
+      <!-- Help, Shortcuts & Support (#help) -->
+      <div id="help" class="card" style="width:100%;max-width:560px;background:#101720;border-color:#243447;color:#F2EDE4;">
+        <strong style="font-size:15px;color:#E6B450;">Help, Shortcuts &amp; OS Controls</strong>
+        <div style="font-size:12px;color:#94A3B8;line-height:1.7;">
+          • <strong>System Tray Icon:</strong> Look in the bottom-right Windows taskbar tray — Left-click toggles Pin Open, Right-click opens full Menu &amp; Exit.<br/>
+          • <strong>Drag Anywhere:</strong> Grab the top bar of the capsule and move it to any monitor.<br/>
+          • <strong>Close (`×`):</strong> Click `×` on the top-right of the Expanded Card, press <code>Esc</code>, or Right-click → Exit Zen Pulse.<br/>
+          • <strong>Global Hotkeys:</strong> <code>Ctrl+Alt+Z</code> Pin/Unpin Card · <code>Ctrl+Alt+P</code> Start/Pause 25m Focus + Audio.<br/>
+          • <strong>Community Packs:</strong> Export your <code>.toml</code> above and submit a PR to <code>packs/</code> with your <code>@handle</code>!
+        </div>
+      </div>
     </div>
   </main>
 
   <script>
+    function copyMcp(){
+      navigator.clipboard.writeText(document.getElementById("mcpJson").textContent);
+      alert("MCP JSON copied! Paste it into Claude Desktop, Antigravity, Cursor, or OpenCode.");
+    }
     const PRESETS = {
       "nile-dusk":  { name:"Nile Dusk",  bg:"#0E141B", surf:"#16212E", border:"#243447", text:"#F2EDE4", muted:"#94A3B8", calm:"#38B2AC", warn:"#E6B450", alert:"#E06C53" },
       "siwa-linen": { name:"Siwa Linen", bg:"#F7F3EB", surf:"#EDE6D8", border:"#D6CBB8", text:"#18212A", muted:"#5A6570", calm:"#1F8A82", warn:"#C98A2E", alert:"#C45B3F" },
