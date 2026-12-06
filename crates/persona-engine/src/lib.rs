@@ -11,6 +11,8 @@ use std::path::Path;
 const EMBED_EGYPTIAN_ZEN: &str = include_str!("../../../packs/personas/egyptian-zen.toml");
 const EMBED_KYOTO_CALM: &str = include_str!("../../../packs/personas/kyoto-calm.toml");
 const EMBED_PURE_DATA: &str = include_str!("../../../packs/personas/pure-data.toml");
+const EMBED_NILE_DUSK: &str = include_str!("../../../packs/themes/nile-dusk.toml");
+const EMBED_SIWA_LINEN: &str = include_str!("../../../packs/themes/siwa-linen.toml");
 const EMBED_WASHI_DARK: &str = include_str!("../../../packs/themes/washi-dark.toml");
 const EMBED_CAIRO_SAND: &str = include_str!("../../../packs/themes/cairo-sand.toml");
 
@@ -40,6 +42,70 @@ impl Rgb {
         let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
         let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
         Some(Self { r, g, b })
+    }
+
+    /// WCAG 2.1 relative luminance (`0.0` black .. `1.0` white).
+    pub fn relative_luminance(self) -> f32 {
+        let lin = |c: u8| {
+            let s = c as f32 / 255.0;
+            if s <= 0.03928 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(self.r) + 0.7152 * lin(self.g) + 0.0722 * lin(self.b)
+    }
+
+    /// WCAG 2.1 contrast ratio against another RGB color (`1.0` .. `21.0`).
+    pub fn contrast_ratio(self, other: Rgb) -> f32 {
+        let l1 = self.relative_luminance();
+        let l2 = other.relative_luminance();
+        let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+}
+
+/// Modular charm & tile visibility configuration (add/eliminate items freely).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayoutConfig {
+    pub charm_top: String,     // "cairo-cat" | "none"
+    pub charm_left: String,    // "audio-wave" | "none"
+    pub charm_right: String,   // "focus-bean" | "none"
+    pub charm_hanging: String, // "fanoos" | "none"
+    pub show_cpu_tile: bool,
+    pub show_ram_tile: bool,
+    pub show_storage: bool,
+    pub show_devices: bool,
+}
+
+impl Default for LayoutConfig {
+    fn default() -> Self {
+        Self {
+            charm_top: "cairo-cat".to_string(),
+            charm_left: "audio-wave".to_string(),
+            charm_right: "focus-bean".to_string(),
+            charm_hanging: "fanoos".to_string(),
+            show_cpu_tile: true,
+            show_ram_tile: true,
+            show_storage: true,
+            show_devices: true,
+        }
+    }
+}
+
+impl LayoutConfig {
+    pub fn minimalist() -> Self {
+        Self {
+            charm_top: "none".to_string(),
+            charm_left: "none".to_string(),
+            charm_right: "none".to_string(),
+            charm_hanging: "none".to_string(),
+            show_cpu_tile: true,
+            show_ram_tile: true,
+            show_storage: false,
+            show_devices: false,
+        }
     }
 }
 
@@ -223,9 +289,18 @@ impl ThemePack {
             }
         }
         match id {
+            "siwa-linen" => Self::from_toml(EMBED_SIWA_LINEN),
+            "washi-dark" => Self::from_toml(EMBED_WASHI_DARK),
             "cairo-sand" => Self::from_toml(EMBED_CAIRO_SAND),
-            _ => Self::from_toml(EMBED_WASHI_DARK),
+            _ => Self::from_toml(EMBED_NILE_DUSK),
         }
+    }
+
+    /// Returns `(text_contrast, muted_contrast, passes_wcag_aa)`.
+    pub fn wcag_audit(&self) -> (f32, f32, bool) {
+        let primary = self.background.contrast_ratio(self.text_primary);
+        let muted = self.background.contrast_ratio(self.text_muted);
+        (primary, muted, primary >= 7.0 && muted >= 4.5)
     }
 
     pub const fn accent_for(&self, state: HealthState) -> Rgb {
@@ -277,5 +352,11 @@ mod tests {
         let cairo = ThemePack::load_by_id("cairo-sand", None);
         assert_eq!(cairo.id, "cairo-sand");
         assert_eq!(cairo.opacity, 238);
+
+        for id in ["nile-dusk", "siwa-linen", "washi-dark", "cairo-sand"] {
+            let t = ThemePack::load_by_id(id, None);
+            let (primary, muted, ok) = t.wcag_audit();
+            assert!(ok, "theme {id} failed WCAG: primary={primary:.2} muted={muted:.2}");
+        }
     }
 }

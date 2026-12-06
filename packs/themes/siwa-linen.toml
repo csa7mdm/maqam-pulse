@@ -1,0 +1,17 @@
+[meta]
+id = "siwa-linen"
+name = "Siwa Linen"
+author = "@zen-pulse"
+schema = "zen-theme/dtcg-v1"
+mode = "light"
+
+[palette]
+background = "#F7F3EB"
+surface = "#EDE6D8"
+border = "#D6CBB8"
+text_primary = "#18212A"
+text_muted = "#5A6570"
+accent_calm = "#1F8A82"
+accent_warn = "#C98A2E"
+accent_alert = "#C45B3F"
+opacity = "242"

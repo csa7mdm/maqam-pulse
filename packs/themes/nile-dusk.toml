@@ -1,0 +1,17 @@
+[meta]
+id = "nile-dusk"
+name = "Nile Dusk"
+author = "@zen-pulse"
+schema = "zen-theme/dtcg-v1"
+mode = "dark"
+
+[palette]
+background = "#0E141B"
+surface = "#16212E"
+border = "#243447"
+text_primary = "#F2EDE4"
+text_muted = "#94A3B8"
+accent_calm = "#38B2AC"
+accent_warn = "#E6B450"
+accent_alert = "#E06C53"
+opacity = "238"

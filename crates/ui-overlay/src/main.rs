@@ -35,7 +35,7 @@ fn parse_cli() -> CliConfig {
     let args: Vec<String> = env::args().collect();
     let mut cfg = CliConfig {
         persona_id: "egyptian-zen".to_string(),
-        theme_id: "washi-dark".to_string(),
+        theme_id: "nile-dusk".to_string(),
         soundscape_id: "deep-brown".to_string(),
         start_focus: false,
         enable_audio: false,
@@ -106,16 +106,19 @@ fn write_share_card(path: &PathBuf, persona: &PersonaPack, theme: &ThemePack, so
     let muted = rgb_hex(theme.text_muted);
 
     let svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="520" height="210" viewBox="0 0 520 210">
-  <rect x="2" y="2" width="516" height="206" rx="22" fill="{bg}" stroke="{border}" stroke-width="2"/>
-  <circle cx="34" cy="40" r="8" fill="{accent}"/>
-  <text x="54" y="46" fill="{fg}" font-family="Segoe UI, sans-serif" font-size="18" font-weight="600">Zen Pulse — {persona_name}</text>
-  <text x="488" y="46" text-anchor="end" fill="{accent}" font-family="Segoe UI, sans-serif" font-size="16" font-weight="600">{copy}</text>
-  <rect x="24" y="68" width="472" height="72" rx="12" fill="{surface}"/>
-  <text x="42" y="96" fill="{muted}" font-family="Segoe UI, sans-serif" font-size="12">CPU {cpu:.1}%   |   RAM {ram_used:.1}/{ram_tot:.1} GB ({ram_pct:.0}%)   |   DEVICES {devices}</text>
-  <text x="42" y="122" fill="{fg}" font-family="Segoe UI, sans-serif" font-size="13">Theme: {theme_id}   |   Soundscape: {soundscape}   |   0.00% Idle CPU</text>
-  <text x="26" y="176" fill="{muted}" font-family="Consolas, monospace" font-size="11">zen-pulse --persona {persona_id} --theme {theme_id} --soundscape {soundscape}</text>
-  <text x="494" y="176" text-anchor="end" fill="{muted}" font-family="Segoe UI, sans-serif" font-size="11">Pure Rust • Zero Electron</text>
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="760" height="194" viewBox="0 0 760 194">
+  <rect x="1" y="1" width="758" height="192" rx="22" fill="{bg}" stroke="{border}" stroke-width="1.5"/>
+  <circle cx="34" cy="40" r="9" fill="{accent}" fill-opacity="0.25"/>
+  <circle cx="34" cy="40" r="5" fill="{accent}"/>
+  <text x="54" y="46" fill="{fg}" font-family="Segoe UI, sans-serif" font-size="18" font-weight="700">Zen Pulse — {persona_name}</text>
+  <rect x="516" y="24" width="220" height="28" rx="14" fill="{surface}" stroke="{border}" stroke-width="1"/>
+  <text x="626" y="42" text-anchor="middle" fill="{accent}" font-family="Segoe UI, sans-serif" font-size="11.5" font-weight="600">Pure Rust · 0.00% CPU · Zero Electron</text>
+  <rect x="24" y="68" width="712" height="60" rx="14" fill="{surface}" stroke="{border}" stroke-width="1"/>
+  <text x="42" y="93" fill="{muted}" font-family="Segoe UI, sans-serif" font-size="12.5">CPU {cpu:.1}%   ·   RAM {ram_used:.1} / {ram_tot:.1} GB ({ram_pct:.0}%)   ·   {devices} Devices</text>
+  <text x="42" y="116" fill="{fg}" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">Theme: {theme_id}   ·   Soundscape: {soundscape}</text>
+  <text x="716" y="106" text-anchor="end" fill="{accent}" font-family="Segoe UI, sans-serif" font-size="17" font-weight="700">{copy}</text>
+  <rect x="24" y="142" width="712" height="34" rx="10" fill="{bg}" stroke="{border}" stroke-width="1"/>
+  <text x="40" y="163" fill="{accent}" font-family="Consolas, monospace" font-size="12">$ zen-pulse --persona {persona_id} --theme {theme_id} --soundscape {soundscape}</text>
 </svg>
 "##,
         bg = bg,
@@ -218,6 +221,7 @@ mod win32_overlay {
     const WM_KEYDOWN: u32 = 0x0100;
     const WM_TIMER: u32 = 0x0113;
     const WM_MOUSEMOVE: u32 = 0x0200;
+    const WM_LBUTTONUP: u32 = 0x0202;
     const WM_RBUTTONUP: u32 = 0x0205;
     const WM_MOUSELEAVE: u32 = 0x02A3;
     const WM_HOTKEY: u32 = 0x0312;
@@ -928,7 +932,7 @@ mod win32_overlay {
             let _ = SetTextColor(hdc, accent);
             let _ = DrawTextW(hdc, pw.as_ptr(), -1, &mut pomo_rc, DT_SINGLELINE | DT_LEFT);
 
-            let footer = "Ctrl+Alt+Z pin  |  Right-click or Esc exit";
+            let footer = "Click: [Focus]  [Audio]  [Theme]  [Pin]   |   R-click exit";
             let mut foot_rc = RECT {
                 left: 16,
                 top: h - 22,
@@ -1049,6 +1053,45 @@ mod win32_overlay {
                     }
                 });
                 let _ = InvalidateRect(hwnd, ptr::null(), 0);
+                0
+            }
+            WM_LBUTTONUP => {
+                let x = (l_param & 0xFFFF) as i16 as i32;
+                let y = ((l_param >> 16) & 0xFFFF) as i16 as i32;
+                let mut changed = false;
+                STATE.with(|cell| {
+                    if let Some(s) = cell.borrow_mut().as_mut() {
+                        if s.expanded && y >= EXPANDED_H - 36 {
+                            if x < 95 {
+                                s.toggle_pomodoro();
+                                changed = true;
+                            } else if x < 165 {
+                                s.audio_enabled = !s.audio_enabled;
+                                if s.audio_enabled {
+                                    s.player.start(s.soundscape.clone(), 0.14);
+                                } else {
+                                    s.player.stop();
+                                }
+                                changed = true;
+                            } else if x < 235 {
+                                let next = match s.theme.id.as_str() {
+                                    "nile-dusk" => "siwa-linen",
+                                    "siwa-linen" => "washi-dark",
+                                    "washi-dark" => "cairo-sand",
+                                    _ => "nile-dusk",
+                                };
+                                s.theme = ThemePack::load_by_id(next, Some(std::path::Path::new("packs")));
+                                changed = true;
+                            } else {
+                                s.pinned_expanded = !s.pinned_expanded;
+                                changed = true;
+                            }
+                        }
+                    }
+                });
+                if changed {
+                    let _ = InvalidateRect(hwnd, ptr::null(), 0);
+                }
                 0
             }
             WM_RBUTTONUP => {

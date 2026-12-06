@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Zen Pulse — Theme &amp; Magnetic Charm Studio (W3C DTCG)</title>
+  <style>
+    :root { --bg:#080C11; --panel:#101720; --line:#1E2C3B; --fg:#F2EDE4; --muted:#94A3B8; --accent:#38B2AC; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--fg); min-height:100vh; display:grid; grid-template-columns:340px 1fr; }
+    aside { background:var(--panel); border-right:1px solid var(--line); padding:20px; overflow-y:auto; display:flex; flex-direction:column; gap:16px; }
+    main { padding:32px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:28px; background:radial-gradient(circle at 60% 25%, #162230 0%, #070A0E 70%); }
+    h1 { margin:0; font-size:18px; letter-spacing:0.3px; }
+    h2 { margin:0 0 8px; font-size:11px; text-transform:uppercase; letter-spacing:1px; color:var(--muted); }
+    .presets { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    button { cursor:pointer; border-radius:10px; border:1px solid var(--line); background:#16212E; color:var(--fg); padding:8px 10px; font-size:12px; font-weight:600; transition:0.15s; }
+    button:hover { border-color:var(--accent); }
+    button.primary { background:#1C3B3E; border-color:var(--accent); color:#68D3C8; }
+    .colors { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    label.sw { display:flex; align-items:center; gap:8px; font-size:11.5px; background:#0C1219; padding:6px 8px; border-radius:8px; border:1px solid var(--line); }
+    input[type=color] { width:22px; height:22px; border:none; background:none; padding:0; cursor:pointer; }
+    input[type=text] { width:100%; background:#0C1219; border:1px solid var(--line); color:var(--fg); border-radius:8px; padding:7px 10px; font-size:12px; }
+    .toggles { display:grid; grid-template-columns:1fr 1fr; gap:6px; font-size:12px; }
+    .toggles label { display:flex; align-items:center; gap:6px; background:#0C1219; padding:6px 8px; border-radius:8px; border:1px solid var(--line); cursor:pointer; }
+    .badge { display:inline-block; padding:4px 10px; border-radius:999px; font-size:11px; font-weight:700; }
+    .stage { display:flex; flex-direction:column; align-items:center; gap:26px; width:100%; max-width:640px; }
+    .island-wrap { position:relative; display:flex; align-items:center; gap:8px; padding-top:26px; }
+    .cat { position:absolute; top:2px; left:50%; transform:translateX(-50%); pointer-events:none; }
+    .pill { height:44px; border-radius:22px; display:flex; align-items:center; gap:10px; padding:0 16px; border:1px solid; box-shadow:0 12px 28px rgba(0,0,0,0.45); transition:0.2s; }
+    .side-pill { height:38px; border-radius:19px; display:flex; align-items:center; gap:6px; padding:0 12px; border:1px solid; font-size:11.5px; font-weight:600; box-shadow:0 10px 22px rgba(0,0,0,0.4); }
+    .dot { width:10px; height:10px; border-radius:50%; }
+    .bars { display:flex; align-items:flex-end; gap:3px; height:18px; }
+    .bars span { width:3.5px; border-radius:2px; }
+    .card { width:420px; border-radius:20px; padding:18px; border:1px solid; box-shadow:0 18px 40px rgba(0,0,0,0.55); display:flex; flex-direction:column; gap:12px; }
+    .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    .tile { border-radius:12px; padding:10px 12px; border:1px solid; font-size:11.5px; }
+    .bar-track { height:4px; border-radius:2px; margin:6px 0; overflow:hidden; }
+    .bar-fill { height:100%; border-radius:2px; }
+    pre { margin:0; width:100%; max-width:560px; background:#0A0F15; border:1px solid var(--line); border-radius:12px; padding:14px; font-size:11.5px; color:#68D3C8; overflow-x:auto; }
+    .hidden { display:none !important; }
+  </style>
+</head>
+<body>
+  <aside>
+    <div>
+      <h1>Zen Pulse Studio</h1>
+      <div style="font-size:11.5px;color:var(--muted);margin-top:4px;">W3C Design Tokens + Magnetic Charms</div>
+    </div>
+
+    <div>
+      <h2>1. Signature Skins (4 Built-In)</h2>
+      <div class="presets">
+        <button onclick="applyPreset('nile-dusk')">Nile Dusk</button>
+        <button onclick="applyPreset('siwa-linen')">Siwa Linen</button>
+        <button onclick="applyPreset('washi-dark')">Washi Dark</button>
+        <button onclick="applyPreset('cairo-sand')">Cairo Sand</button>
+      </div>
+    </div>
+
+    <div>
+      <h2>2. Semantic Colors <span id="wcagBadge" class="badge"></span></h2>
+      <div class="colors">
+        <label class="sw"><input type="color" id="cBg"> Background</label>
+        <label class="sw"><input type="color" id="cSurf"> Card Surface</label>
+        <label class="sw"><input type="color" id="cBorder"> Border</label>
+        <label class="sw"><input type="color" id="cText"> Primary Text</label>
+        <label class="sw"><input type="color" id="cMuted"> Muted Text</label>
+        <label class="sw"><input type="color" id="cCalm"> Calm Accent</label>
+        <label class="sw"><input type="color" id="cWarn"> Warm Accent</label>
+        <label class="sw"><input type="color" id="cAlert"> Alert Accent</label>
+      </div>
+    </div>
+
+    <div>
+      <h2>3. Magnetic Charms (Add / Eliminate)</h2>
+      <div class="toggles">
+        <label><input type="checkbox" id="tCat" checked> Top Cairo Cat</label>
+        <label><input type="checkbox" id="tLeft" checked> Left 40Hz Bean</label>
+        <label><input type="checkbox" id="tRight" checked> Right Focus</label>
+        <label><input type="checkbox" id="tFanoos" checked> Hanging Fanoos</label>
+      </div>
+    </div>
+
+    <div>
+      <h2>4. Expanded Card Tiles</h2>
+      <div class="toggles">
+        <label><input type="checkbox" id="tCpu" checked> CPU Tile</label>
+        <label><input type="checkbox" id="tRam" checked> RAM Tile</label>
+        <label><input type="checkbox" id="tStorage" checked> Storage</label>
+        <label><input type="checkbox" id="tDevices" checked> Devices</label>
+      </div>
+    </div>
+
+    <div>
+      <h2>5. Persona Copy &amp; Creator Handle</h2>
+      <input type="text" id="pCopy" value="الدنيا رايقة" placeholder="Calm status phrase" style="margin-bottom:6px;" />
+      <input type="text" id="pAuthor" value="@your-handle" placeholder="@handle for Marketplace" />
+    </div>
+
+    <button class="primary" onclick="downloadToml()">Download .toml Pack (Marketplace Ready)</button>
+  </aside>
+
+  <main>
+    <div class="stage">
+      <!-- Live Calm Magnetic Island -->
+      <div class="island-wrap">
+        <svg id="catSvg" class="cat" width="54" height="28" viewBox="0 0 54 28">
+          <path id="catBody" d="M7 26 C7 13, 11 9, 15 2 L20 11 C24 10, 30 10, 34 11 L39 2 C43 9, 47 13, 47 26 Z" stroke-width="1.3"/>
+          <path id="catEyeL" d="M17 18 Q20 15 23 18" fill="none" stroke-width="1.5" stroke-linecap="round"/>
+          <path id="catEyeR" d="M31 18 Q34 15 37 18" fill="none" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+
+        <div id="leftCharm" class="side-pill"><span>🔊</span><span>40Hz</span></div>
+
+        <div id="corePill" class="pill">
+          <div id="orb" class="dot"></div>
+          <div class="bars">
+            <span id="b1" style="height:8px"></span>
+            <span id="b2" style="height:16px"></span>
+            <span id="b3" style="height:12px"></span>
+          </div>
+          <span id="miniStat" style="font-size:11.5px;font-weight:600;">19% · 26G</span>
+          <span id="copyOut" style="font-size:13.5px;font-weight:700;margin-left:8px;">الدنيا رايقة</span>
+        </div>
+
+        <div id="rightCharm" class="side-pill"><span id="focusDot" class="dot" style="width:8px;height:8px"></span><span style="font-family:Consolas,monospace;">18:40</span></div>
+
+        <svg id="fanoosSvg" width="22" height="44" viewBox="0 0 22 44" style="margin-top:26px;">
+          <line id="fStr" x1="11" y1="0" x2="11" y2="12" stroke-width="1.2"/>
+          <polygon id="fBody" points="11,12 19,21 16,36 6,36 3,21" stroke-width="1.3"/>
+          <circle id="fGlow" cx="11" cy="24" r="3.2"/>
+        </svg>
+      </div>
+
+      <!-- Live Expanded Card -->
+      <div id="expCard" class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong id="cardTitle" style="font-size:14px;">Zen Pulse — Custom</strong>
+          <strong id="cardCopy" style="font-size:14px;">الدنيا رايقة</strong>
+        </div>
+        <div class="grid2">
+          <div id="tileCpu" class="tile">
+            <div style="display:flex;justify-content:space-between;"><span class="m">CPU &amp; NET</span><strong id="vCpu">18.9%</strong></div>
+            <div class="bar-track"><div id="fCpu" class="bar-fill" style="width:22%"></div></div>
+            <div class="m">99% AC · NET OK 59ms</div>
+          </div>
+          <div id="tileRam" class="tile">
+            <div style="display:flex;justify-content:space-between;"><span class="m">MEMORY</span><strong id="vRam">82%</strong></div>
+            <div class="bar-track"><div id="fRam" class="bar-fill" style="width:82%"></div></div>
+            <div id="vTop" style="font-weight:600;">Top: chrome.exe (1.1G)</div>
+          </div>
+        </div>
+        <div id="tileStorage" class="tile">
+          <div class="m">C:\ 735/931 GB · D:\ 186/224 GB</div>
+          <div class="bar-track"><div id="fDisk" class="bar-fill" style="width:79%"></div></div>
+        </div>
+        <div id="tileDevices" class="m" style="font-size:11.5px;">Devices (0 Hz): 4 Displays · 29 USB/HID · 3 Drives</div>
+      </div>
+
+      <pre id="tomlOut"></pre>
+    </div>
+  </main>
+
+  <script>
+    const PRESETS = {
+      "nile-dusk":  { name:"Nile Dusk",  bg:"#0E141B", surf:"#16212E", border:"#243447", text:"#F2EDE4", muted:"#94A3B8", calm:"#38B2AC", warn:"#E6B450", alert:"#E06C53" },
+      "siwa-linen": { name:"Siwa Linen", bg:"#F7F3EB", surf:"#EDE6D8", border:"#D6CBB8", text:"#18212A", muted:"#5A6570", calm:"#1F8A82", warn:"#C98A2E", alert:"#C45B3F" },
+      "washi-dark": { name:"Washi Dark", bg:"#181715", surf:"#22201D", border:"#35312C", text:"#EAE4DA", muted:"#9B9387", calm:"#7EA88C", warn:"#D49B54", alert:"#C8644B" },
+      "cairo-sand": { name:"Cairo Sand", bg:"#231F1B", surf:"#2D2721", border:"#4A3F35", text:"#F3E9DC", muted:"#B6A592", calm:"#8FB094", warn:"#D8A25E", alert:"#C45D41" }
+    };
+    let currentId = "nile-dusk";
+    const $ = id => document.getElementById(id);
+    function lum(hex){ const n=parseInt(hex.slice(1),16); const c=[(n>>16)&255,(n>>8)&255,n&255].map(v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4);}); return 0.2126*c[0]+0.7152*c[1]+0.0722*c[2]; }
+    function cr(a,b){ const l1=lum(a),l2=lum(b); return (Math.max(l1,l2)+0.05)/(Math.min(l1,l2)+0.05); }
+
+    function applyPreset(id){
+      currentId = id;
+      const p = PRESETS[id];
+      $("cBg").value=p.bg; $("cSurf").value=p.surf; $("cBorder").value=p.border;
+      $("cText").value=p.text; $("cMuted").value=p.muted; $("cCalm").value=p.calm;
+      $("cWarn").value=p.warn; $("cAlert").value=p.alert;
+      render();
+    }
+
+    function render(){
+      const bg=$("cBg").value, surf=$("cSurf").value, border=$("cBorder").value, text=$("cText").value, muted=$("cMuted").value, calm=$("cCalm").value, warn=$("cWarn").value, alert=$("cAlert").value;
+      const ratio = cr(bg, text);
+      const badge = $("wcagBadge");
+      badge.textContent = ratio>=7 ? `WCAG AAA ${ratio.toFixed(1)}:1` : ratio>=4.5 ? `WCAG AA ${ratio.toFixed(1)}:1` : `LOW ${ratio.toFixed(1)}:1`;
+      badge.style.background = ratio>=4.5 ? "#173A35" : "#4A1D1A";
+      badge.style.color = ratio>=4.5 ? "#68D3C8" : "#FCA5A5";
+
+      [$("corePill"), $("leftCharm"), $("rightCharm"), $("expCard")].forEach(el => { el.style.background=bg; el.style.borderColor=border; el.style.color=text; });
+      [$("tileCpu"), $("tileRam"), $("tileStorage")].forEach(el => { el.style.background=surf; el.style.borderColor=border; });
+      document.querySelectorAll(".m").forEach(el => el.style.color = muted);
+      document.querySelectorAll(".bar-track").forEach(el => el.style.background = bg);
+      $("orb").style.background=calm; $("orb").style.boxShadow=`0 0 12px ${calm}`;
+      $("b1").style.background=calm; $("b2").style.background=warn; $("b3").style.background=muted;
+      $("focusDot").style.background=warn; $("miniStat").style.color=muted;
+      $("vCpu").style.color=calm; $("fCpu").style.background=calm;
+      $("vRam").style.color=warn; $("fRam").style.background=warn; $("vTop").style.color=warn;
+      $("fDisk").style.background=calm;
+      $("catBody").setAttribute("fill", surf); $("catBody").setAttribute("stroke", calm);
+      $("catEyeL").setAttribute("stroke", calm); $("catEyeR").setAttribute("stroke", calm);
+      $("fStr").setAttribute("stroke", warn); $("fBody").setAttribute("fill", surf); $("fBody").setAttribute("stroke", warn); $("fGlow").setAttribute("fill", warn);
+
+      $("catSvg").classList.toggle("hidden", !$("tCat").checked);
+      $("leftCharm").classList.toggle("hidden", !$("tLeft").checked);
+      $("rightCharm").classList.toggle("hidden", !$("tRight").checked);
+      $("fanoosSvg").classList.toggle("hidden", !$("tFanoos").checked);
+      $("tileCpu").classList.toggle("hidden", !$("tCpu").checked);
+      $("tileRam").classList.toggle("hidden", !$("tRam").checked);
+      $("tileStorage").classList.toggle("hidden", !$("tStorage").checked);
+      $("tileDevices").classList.toggle("hidden", !$("tDevices").checked);
+
+      const copy = $("pCopy").value || "still water";
+      $("copyOut").textContent = copy; $("cardCopy").textContent = copy;
+      $("cardTitle").textContent = `Zen Pulse — ${PRESETS[currentId]?.name || "Custom"}`;
+
+      $("tomlOut").textContent = `[meta]
+id = "${currentId}-custom"
+author = "${$("pAuthor").value || "@community"}"
+schema = "zen-theme/dtcg-v1"
+
+[palette]
+background = "${bg}"
+surface = "${surf}"
+border = "${border}"
+text_primary = "${text}"
+text_muted = "${muted}"
+accent_calm = "${calm}"
+accent_warn = "${warn}"
+accent_alert = "${alert}"
+opacity = "238"
+
+[charms]
+top = "${$("tCat").checked ? "cairo-cat" : "none"}"
+left = "${$("tLeft").checked ? "audio-wave" : "none"}"
+right = "${$("tRight").checked ? "focus-bean" : "none"}"
+hanging = "${$("tFanoos").checked ? "fanoos" : "none"}"`;
+    }
+
+    function downloadToml(){
+      const blob = new Blob([$("tomlOut").textContent], {type:"text/plain"});
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${currentId}-custom.toml`; a.click();
+    }
+
+    document.querySelectorAll("input").forEach(el => el.addEventListener("input", render));
+    applyPreset("nile-dusk");
+  </script>
+</body>
+</html>
