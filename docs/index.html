@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Maqam Pulse · Creator Live Hub &amp; Tracker (@csa7mdm)</title>
+<style>
+  :root { --bg:#0A0F16; --card:#131C27; --card2:#182433; --border:#24364A; --teal:#2DD4BF; --gold:#E5C07B; --txt:#F8FAFC; --mut:#94A3B8; }
+  * { box-sizing:border-box; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Tahoma,sans-serif; }
+  body { margin:0; background:var(--bg); color:var(--txt); padding:20px; max-width:960px; margin-inline:auto; }
+  .badge { display:inline-block; background:#0F2929; border:1px solid #2DD4BF55; color:#5EEAD4; padding:4px 12px; border-radius:999px; font-size:12px; font-weight:700; margin-bottom:10px; }
+  h1 { margin:0 0 6px; font-size:28px; }
+  .sub { color:var(--mut); margin-bottom:20px; font-size:14.5px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; margin-bottom:18px; }
+  .kpi { background:var(--card); border:1px solid var(--border); border-radius:16px; padding:16px; }
+  .kpi .lbl { color:var(--mut); font-size:12px; }
+  .kpi .val { font-size:30px; font-weight:800; color:var(--teal); margin-top:4px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:18px; padding:18px; margin-bottom:14px; }
+  .links { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+  a.btn { display:inline-flex; align-items:center; gap:6px; background:var(--card2); border:1px solid var(--border); color:#E2E8F0; text-decoration:none; padding:10px 14px; border-radius:12px; font-weight:700; font-size:13px; }
+  a.btn.primary { background:#0F2E2E; border-color:#2DD4BF88; color:#5EEAD4; }
+  a.btn.gold { background:#2A2215; border-color:#E5C07B88; color:#FDE68A; }
+  .pr-row { display:flex; justify-content:space-between; align-items:center; padding:10px 0; border-bottom:1px solid var(--border); font-size:13.5px; }
+  .pr-row:last-child { border-bottom:none; }
+  .pr-row a { color:#5EEAD4; text-decoration:none; font-weight:700; }
+</style>
+</head>
+<body>
+  <span class="badge">● Maqam Pulse v1.0.0 · @csa7mdm Live Creator Hub</span>
+  <h1>⚡ مقام بلس (Maqam Pulse · ونيس)</h1>
+  <div class="sub">لوحة المتابعة الحية لإحصائيات مشروعك وطلبات النشر العالمية (تحديث لحظي من GitHub API)</div>
+
+  <div class="grid">
+    <div class="kpi"><div class="lbl">⭐ GitHub Stars</div><div class="val" id="stars">--</div></div>
+    <div class="kpi"><div class="lbl">🍴 Forks</div><div class="val" id="forks">--</div></div>
+    <div class="kpi"><div class="lbl">⬇️ v1.0.0 Downloads</div><div class="val" id="dls">--</div></div>
+    <div class="kpi"><div class="lbl">🌍 Seeded Audience</div><div class="val" style="color:var(--gold)">273k+ ⭐</div></div>
+  </div>
+
+  <div class="card">
+    <div style="font-weight:800;font-size:15px">🎯 روابط المتابعة السريعة (اضغط وادخل فورًا)</div>
+    <div class="links">
+      <a class="btn primary" href="https://github.com/csa7mdm/maqam-pulse/graphs/traffic" target="_blank">📈 إحصائيات الزيارات والـ Clones</a>
+      <a class="btn primary" href="https://github.com/csa7mdm/maqam-pulse/releases/tag/v1.0.0" target="_blank">🏷️ إصدار v1.0.0 (.mcpb + ZIPs)</a>
+      <a class="btn gold" href="studio.html">🎨 استوديو الثيمات والتمائم (Live)</a>
+      <a class="btn" href="https://github.com/csa7mdm/maqam-pulse" target="_blank">📦 مستودع GitHub</a>
+      <a class="btn" href="https://github.com/csa7mdm/maqam-pulse/blob/master/README.ar.md" target="_blank">🇪🇬 النسخة العربية README</a>
+    </div>
+  </div>
+
+  <div class="card">
+    <div style="font-weight:800;font-size:15px;margin-bottom:8px">🚀 حالة النشر العالمي (Live PRs &amp; Submissions)</div>
+    <div class="pr-row"><span>1. <b>ruanyf/weekly</b> (آسيا · 109,392 ⭐)</span><a href="https://github.com/ruanyf/weekly/issues/14399" target="_blank">Issue #14399 ↗</a></div>
+    <div class="pr-row"><span>2. <b>punkpeye/awesome-mcp-servers</b> (عالمي · 98,874 ⭐)</span><a href="https://github.com/punkpeye/awesome-mcp-servers/pull/21951" target="_blank">PR #21951 ↗</a></div>
+    <div class="pr-row"><span>3. <b>rust-unofficial/awesome-rust</b> (عالمي · 61,133 ⭐)</span><a href="https://github.com/rust-unofficial/awesome-rust/pull/3164" target="_blank">PR #3164 ↗</a></div>
+    <div class="pr-row"><span>4. <b>TaKO8Ki/awesome-alternatives-in-rust</b> (عالمي · 4,180 ⭐)</span><a href="https://github.com/TaKO8Ki/awesome-alternatives-in-rust/pull/177" target="_blank">PR #177 ↗</a></div>
+  </div>
+
+<script>
+async function load() {
+  try {
+    const [repo, rel] = await Promise.all([
+      fetch('https://api.github.com/repos/csa7mdm/maqam-pulse').then(r=>r.json()),
+      fetch('https://api.github.com/repos/csa7mdm/maqam-pulse/releases/latest').then(r=>r.json())
+    ]);
+    document.getElementById('stars').textContent = repo.stargazers_count ?? 0;
+    document.getElementById('forks').textContent = repo.forks_count ?? 0;
+    const totalDl = (rel.assets || []).reduce((s, a) => s + (a.download_count || 0), 0);
+    document.getElementById('dls').textContent = totalDl;
+  } catch {}
+}
+load();
+</script>
+</body>
+</html>

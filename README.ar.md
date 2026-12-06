@@ -36,11 +36,14 @@
 ## ⚡ ابدأ في 30 ثانية (Windows x64)
 
 **الطريقة الأولى — التثبيت بضغطة واحدة (موصى بها · بدون صلاحيات Admin):**
-1. نزّل [`zen-pulse-v0.7.0-windows-x64-installer.zip`](https://github.com/csa7mdm/maqam-pulse/releases/latest).
+1. نزّل [`zen-pulse-v1.0.0-windows-x64-installer.zip`](https://github.com/csa7mdm/maqam-pulse/releases/latest).
 2. فك الضغط واضغط مرتين على **`INSTALL.cmd`** ← هيتسطب فورًا، يضيف اختصار لقائمة Start وسطح المكتب، ويفتح البرنامج واستوديو الثيمات.
 
-**الطريقة الثانية — النسخة المحمولة (Portable بدون تثبيت):**
-نزّل [`zen-pulse-v0.7.0-windows-x64-portable.zip`](https://github.com/csa7mdm/maqam-pulse/releases/latest)، فك الضغط في أي مكان، وشغّل **`zen-pulse.exe`**.
+**الطريقة الثانية — إضافة Claude Desktop بضغطة واحدة (`.mcpb` · 209 KB بدون JSON):**
+نزّل [`maqam-pulse-v1.0.0.mcpb`](https://github.com/csa7mdm/maqam-pulse/releases/latest) واسحبه داخل **Claude Desktop ← Settings ← Extensions**.
+
+**الطريقة الثالثة — النسخة المحمولة (Portable بدون تثبيت):**
+نزّل [`zen-pulse-v1.0.0-windows-x64-portable.zip`](https://github.com/csa7mdm/maqam-pulse/releases/latest)، فك الضغط في أي مكان، وشغّل **`zen-pulse.exe`**.
 
 **الطريقة الثالثة — الفحص الفوري وربط الذكاء الاصطناعي (MCP 2.0):**
 

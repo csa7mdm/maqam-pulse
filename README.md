@@ -34,16 +34,25 @@ Real unedited frames captured directly from `zen-pulse.exe` running on Windows 1
 ## ⚡ 30-Second Quick Start (Windows x64)
 
 **Option 1 — 1-Click Installer (No Admin/UAC required):**
-1. Download [`zen-pulse-v0.7.0-windows-x64-installer.zip`](https://github.com/csa7mdm/maqam-pulse/releases/latest)
+1. Download [`zen-pulse-v1.0.0-windows-x64-installer.zip`](https://github.com/csa7mdm/maqam-pulse/releases/latest)
 2. Extract and double-click **`INSTALL.cmd`** -> launches **Maqam Pulse** + **Theme Studio** and adds `zen-pulse-mcp` to `PATH`.
 
-**Option 2 — Portable Edition (Zero install / USB-ready):**
-Download [`zen-pulse-v0.7.0-windows-x64-portable.zip`](https://github.com/csa7mdm/maqam-pulse/releases/latest), unzip anywhere, and double-click **`zen-pulse.exe`**.
+**Option 2 — 1-Click Claude Desktop Extension (`.mcpb`, 209 KB, zero JSON):**
+Download [`maqam-pulse-v1.0.0.mcpb`](https://github.com/csa7mdm/maqam-pulse/releases/latest) and drag-and-drop into **Claude Desktop -> Settings -> Extensions**.
 
-**Option 3 — Instant CLI Diagnostic & AI MCP Wiring:**
+**Option 3 — Portable Edition (Zero install / USB-ready):**
+Download [`zen-pulse-v1.0.0-windows-x64-portable.zip`](https://github.com/csa7mdm/maqam-pulse/releases/latest), unzip anywhere, and double-click **`zen-pulse.exe`**.
+
+**Option 4 — Instant CLI Diagnostic, Network Doctor & Bluetooth Bridge:**
 ```powershell
-# 1-call full PC diagnostic (~58ms local Rust scan)
+# 1-call full PC diagnostic (~58ms local Rust scan, real-time 60ms CPU delta)
 zen-pulse-mcp --diagnose
+
+# Deep Network Doctor (Router vs ISP vs DNS + offline MAQAM-RESCUE code)
+zen-pulse-mcp --net-doctor
+
+# Bluetooth Offline Rescue Bridge status (pure Win32, <5ms)
+zen-pulse-mcp --bluetooth
 
 # Friendly Wanis (ونيس) WhatsApp care card for non-technical users
 zen-pulse-mcp --wanis

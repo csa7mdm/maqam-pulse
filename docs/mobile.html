@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"/>
+<title>Maqam Pulse v1.0 · ونيس</title>
+<style>
+  :root {
+    --bg:#0A0F16; --card:#131C27; --card2:#182433; --border:#24364A;
+    --teal:#2DD4BF; --gold:#E5C07B; --green:#22C55E; --amber:#F59E0B; --red:#EF4444;
+    --txt:#F8FAFC; --mut:#94A3B8; --scale:1;
+  }
+  body.senior {
+    --bg:#FBF6EE; --card:#FFFFFF; --card2:#F4ECDF; --border:#E2D2B8;
+    --teal:#0F766E; --gold:#92400E; --txt:#1C1917; --mut:#57534E; --scale:1.16;
+  }
+  * { box-sizing:border-box; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Tahoma,sans-serif; }
+  body { margin:0; background:var(--bg); color:var(--txt); padding:14px 14px 86px; min-height:100vh; transition:background .2s,color .2s; }
+  .top { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:12px; }
+  .brand { font-size:calc(18px * var(--scale)); font-weight:800; display:flex; align-items:center; gap:6px; }
+  .pill { background:var(--card2); border:1px solid var(--border); color:var(--teal); padding:6px 12px; border-radius:999px; font-size:calc(12px * var(--scale)); font-weight:700; cursor:pointer; }
+  .err-banner { display:none; background:#450A0A; border:1px solid #EF4444; color:#FECACA; padding:10px 14px; border-radius:14px; margin-bottom:12px; font-size:13px; font-weight:600; }
+  .ack-bar { font-size:11.5px; color:var(--mut); text-align:center; margin-bottom:10px; min-height:16px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:20px; padding:16px; margin-bottom:12px; }
+  .hero { display:flex; align-items:center; gap:16px; }
+  .ring-wrap { position:relative; width:104px; height:104px; flex-shrink:0; }
+  .ring-val { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; }
+  .ring-num { font-size:28px; font-weight:800; line-height:1; }
+  .ring-sub { font-size:11px; color:var(--mut); margin-top:2px; }
+  .mood-title { font-size:calc(16px * var(--scale)); font-weight:800; margin:0 0 4px; }
+  .mood-sub { font-size:calc(13px * var(--scale)); color:var(--mut); margin:0 0 8px; line-height:1.5; }
+  .live-chip { display:inline-block; background:#0F2929; color:#5EEAD4; padding:4px 10px; border-radius:999px; font-size:11px; font-weight:700; direction:ltr; }
+  body.senior .live-chip { background:#DCFCE7; color:#166534; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px; }
+  .vital { background:var(--card); border:1px solid var(--border); border-radius:16px; padding:12px; }
+  .v-head { display:flex; justify-content:space-between; font-size:calc(12px * var(--scale)); color:var(--mut); margin-bottom:8px; }
+  .v-head b { color:var(--txt); font-size:calc(14px * var(--scale)); }
+  .bar-bg { height:8px; background:var(--card2); border-radius:99px; overflow:hidden; margin-bottom:6px; }
+  .bar-fg { height:100%; border-radius:99px; transition:width .4s ease; }
+  .v-foot { font-size:11px; color:var(--mut); }
+  .app-row { margin-bottom:10px; }
+  .app-row:last-child { margin-bottom:0; }
+  .app-head { display:flex; justify-content:space-between; font-size:calc(13px * var(--scale)); font-weight:600; margin-bottom:4px; }
+  .btn { width:100%; border:none; border-radius:14px; padding:14px; font-size:calc(14.5px * var(--scale)); font-weight:800; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:8px; margin-bottom:10px; transition:opacity .15s,transform .1s; }
+  .btn:disabled { opacity:.55; cursor:wait; }
+  .btn:active { transform:scale(.98); }
+  .btn-wa { background:#22C55E; color:#052E16; }
+  .btn-sec { background:var(--card2); color:var(--txt); border:1px solid var(--border); }
+  .chain { display:flex; align-items:center; justify-content:space-between; padding:12px 6px; position:relative; }
+  .node { display:flex; flex-direction:column; align-items:center; gap:6px; z-index:2; width:30%; }
+  .ncirc { width:54px; height:54px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:24px; background:var(--card2); border:3px solid var(--green); }
+  .ncirc.fail { border-color:var(--red); }
+  .ncirc.warn { border-color:var(--amber); }
+  .nline { position:absolute; top:39px; left:18%; right:18%; height:4px; background:var(--green); z-index:1; border-radius:4px; }
+  .nline.fail { background:var(--red); }
+  .nlabel { font-size:calc(12.5px * var(--scale)); font-weight:700; text-align:center; }
+  .nsub { font-size:11px; color:var(--mut); text-align:center; direction:ltr; }
+  .fleet-item { display:flex; align-items:center; justify-content:space-between; padding:14px; border-radius:16px; background:var(--card); border:1.5px solid var(--border); margin-bottom:10px; cursor:pointer; }
+  .fleet-item.active { border-color:var(--teal); background:var(--card2); }
+  .tabbar { position:fixed; bottom:12px; left:14px; right:14px; background:var(--card); border:1px solid var(--border); border-radius:18px; display:grid; grid-template-columns:1fr 1fr 1fr; padding:6px; gap:6px; box-shadow:0 12px 30px rgba(0,0,0,.35); z-index:50; }
+  .tab { background:transparent; border:none; color:var(--mut); padding:10px 6px; border-radius:12px; font-size:calc(12.5px * var(--scale)); font-weight:700; cursor:pointer; }
+  .tab.active { background:var(--card2); color:var(--teal); }
+  .screen { display:none; }
+  .screen.active { display:block; }
+  details { margin-top:10px; font-size:12px; color:var(--mut); }
+  pre { background:#070B10; color:#94A3B8; padding:10px; border-radius:12px; overflow:auto; direction:ltr; text-align:left; font-size:11px; }
+  .toast { position:fixed; top:16px; left:50%; transform:translateX(-50%); background:#22C55E; color:#052E16; padding:8px 16px; border-radius:999px; font-weight:800; font-size:13px; display:none; z-index:99; }
+</style>
+</head>
+<body>
+  <div class="toast" id="toast">تم!</div>
+  <div class="top">
+    <div class="brand">⚡ مقام بلس <span style="font-size:12px;color:var(--mut);font-weight:600" id="devBadge">Maqam Pulse</span></div>
+    <button class="pill" id="modeBtn" onclick="toggleSenior()">💚 وضع ونيس الكبير</button>
+  </div>
+  <div class="err-banner" id="errBanner">⚠️ انقطع الاتصال مؤقتًا بالجهاز — أعد المحاولة أو اعمل Refresh.</div>
+  <div class="ack-bar" id="ackBar">جاهز</div>
+
+  <!-- SCREEN 1: PULSE HOME -->
+  <div class="screen active" id="scr-home">
+    <div class="card hero">
+      <div class="ring-wrap">
+        <svg viewBox="0 0 110 110" width="104" height="104">
+          <circle cx="55" cy="55" r="45" fill="none" stroke="rgba(148,163,184,0.2)" stroke-width="10"/>
+          <circle id="scoreArc" cx="55" cy="55" r="45" fill="none" stroke="#2DD4BF" stroke-width="10"
+                  stroke-dasharray="283" stroke-dashoffset="283" stroke-linecap="round" transform="rotate(-90 55 55)"/>
+        </svg>
+        <div class="ring-val"><span class="ring-num" id="scoreNum">--</span><span class="ring-sub">من 100</span></div>
+      </div>
+      <div>
+        <div class="mood-title" id="moodTitle">جاري الاطمئنان على جهازك...</div>
+        <div class="mood-sub" id="moodSub">بنفحص الذاكرة والمعالج والشبكة الآن.</div>
+        <span class="live-chip" id="liveChip">● Live MCP 2.0</span>
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div class="vital">
+        <div class="v-head"><span>الذاكرة (RAM)</span><b id="ramPct">--%</b></div>
+        <div class="bar-bg"><div class="bar-fg" id="ramBar" style="width:0%;background:#E5C07B"></div></div>
+        <div class="v-foot" id="ramGb">-- / -- GB</div>
+      </div>
+      <div class="vital">
+        <div class="v-head"><span>المجهود (CPU)</span><b id="cpuPct">--%</b></div>
+        <div class="bar-bg"><div class="bar-fg" id="cpuBar" style="width:0%;background:#2DD4BF"></div></div>
+        <div class="v-foot" id="cpuNote">جاري القياس الحي</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="font-weight:800;font-size:calc(13.5px * var(--scale));margin-bottom:12px">🔥 أكتر برامج واخدة مجهود دلوقتي</div>
+      <div id="appsList">جاري التحميل...</div>
+    </div>
+
+    <button class="btn btn-wa" id="btnWanis" onclick="copyWanisCard()">💚 ابعت كارت ونيس على واتساب</button>
+    <button class="btn btn-sec" id="btnRefreshHome" onclick="refreshHome()">🔄 تحديث القراءة الآن</button>
+    <details><summary>▸ Dev: Show Raw MCP JSON</summary><pre id="rawHome"></pre></details>
+  </div>
+
+  <!-- SCREEN 2: NETWORK + BLUETOOTH OFFLINE BRIDGE -->
+  <div class="screen" id="scr-net">
+    <div class="card">
+      <div style="font-weight:800;font-size:calc(15px * var(--scale));text-align:center;margin-bottom:8px">مسار الإنترنت خطوة بخطوة</div>
+      <div class="chain">
+        <div class="nline" id="netLine"></div>
+        <div class="node"><div class="ncirc" id="nLaptop">💻</div><div class="nlabel">اللابتوب</div><div class="nsub">متصل</div></div>
+        <div class="node"><div class="ncirc" id="nRouter">📡</div><div class="nlabel">الراوتر</div><div class="nsub" id="sRouter">--</div></div>
+        <div class="node"><div class="ncirc" id="nNet">🌍</div><div class="nlabel">الإنترنت</div><div class="nsub" id="sNet">--</div></div>
+      </div>
+      <div id="netVerdict" style="text-align:center;font-weight:800;font-size:calc(14px * var(--scale));margin-top:8px;color:var(--teal)">جاري الفحص...</div>
+    </div>
+
+    <div class="card">
+      <div style="font-weight:800;color:var(--gold);margin-bottom:6px">💡 أبسط خطوة مقترحة</div>
+      <div id="netFix" style="font-size:calc(14px * var(--scale));line-height:1.6">--</div>
+    </div>
+
+    <div class="card">
+      <div style="font-weight:800;color:var(--teal);margin-bottom:6px">🔵 جسر البلوتوث الأوفلاين (Bluetooth Bridge)</div>
+      <div id="btSummary" style="font-size:calc(13px * var(--scale));line-height:1.6;color:var(--mut)">جاري فحص راديو البلوتوث...</div>
+    </div>
+
+    <button class="btn btn-sec" id="btnRefreshNet" onclick="refreshNet()">🔄 افحص الراوتر والبلوتوث الآن</button>
+    <details><summary>▸ Dev: Show Raw Network/BT JSON</summary><pre id="rawNet"></pre></details>
+  </div>
+
+  <!-- SCREEN 3: FLEET + OPTIONAL PROFILE + CARD WORLD -->
+  <div class="screen" id="scr-fleet">
+    <div class="card" style="background:linear-gradient(135deg,#14252E,#1B2838);border-color:#2DD4BF55">
+      <div style="font-size:12px;color:#5EEAD4;font-weight:700">✨ CARD WORLD · بروفايلك الاختياري</div>
+      <div id="profName" style="font-size:16px;font-weight:800;margin:4px 0;color:#F8FAFC">Guest (بدون حساب)</div>
+      <div style="font-size:12.5px;color:#CBD5E1">شغّال 100% بدون حساب — ولو أضفت @handle بيظهر اسمك في الـ Marketplace وتشارك كروت المساعدة بموافقة واضحة.</div>
+    </div>
+
+    <div style="font-weight:800;margin:8px 4px">🖥️ أجهزتي المسجلة</div>
+    <div id="fleetList">جاري التحميل...</div>
+    <button class="btn btn-sec" id="btnRefreshFleet" onclick="refreshFleet()">🔄 تحديث قائمة الأجهزة</button>
+    <details><summary>▸ Dev: Show Raw Fleet JSON</summary><pre id="rawFleet"></pre></details>
+  </div>
+
+  <div class="tabbar">
+    <button class="tab active" id="t-home" onclick="goTab('home')">🏠 الصحة</button>
+    <button class="tab" id="t-net" onclick="goTab('net')">🌐 الشبكة</button>
+    <button class="tab" id="t-fleet" onclick="goTab('fleet')">🖥️ أجهزتي</button>
+  </div>
+
+<script>
+const base = location.pathname.replace(/\/$/, '');
+const mcpEndpoint = base.includes('/lab/') ? base + '/mcp' : '/mcp';
+
+function nowStr() { return new Date().toLocaleTimeString('ar-EG', { hour:'2-digit', minute:'2-digit', second:'2-digit' }); }
+function setAck(msg, isErr=false) {
+  document.getElementById('errBanner').style.display = isErr ? 'block' : 'none';
+  if (isErr) document.getElementById('errBanner').textContent = '⚠️ ' + msg;
+  document.getElementById('ackBar').textContent = msg;
+}
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.style.display = 'block';
+  setTimeout(() => t.style.display = 'none', 2200);
+}
+function toggleSenior() {
+  document.body.classList.toggle('senior');
+  const on = document.body.classList.contains('senior');
+  document.getElementById('modeBtn').textContent = on ? '⚡ وضع المطورين' : '💚 وضع ونيس الكبير';
+}
+function goTab(id) {
+  ['home','net','fleet'].forEach(k => {
+    document.getElementById('scr-' + k).classList.toggle('active', k === id);
+    document.getElementById('t-' + k).classList.toggle('active', k === id);
+  });
+  if (id === 'net') refreshNet();
+  if (id === 'fleet') refreshFleet();
+}
+async function callMcp(name, args={}) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 9000);
+  try {
+    const r = await fetch(mcpEndpoint, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({jsonrpc:'2.0', id:Date.now(), method:'tools/call', params:{name, arguments:args}}),
+      signal: ctrl.signal
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const data = await r.json();
+    const meta = data.result?._meta || {};
+    const txt = data.result?.content?.[0]?.text || '{}';
+    return { parsed: JSON.parse(txt), meta };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function refreshHome() {
+  const btn = document.getElementById('btnRefreshHome');
+  btn.disabled = true; btn.textContent = '⏳ جاري تحديث القراءة...';
+  setAck('⏳ جاري فحص الجهاز الآن...');
+  try {
+    const { parsed: d, meta } = await callMcp('full_diagnostic');
+    document.getElementById('rawHome').textContent = JSON.stringify({meta, data:d}, null, 2);
+    document.getElementById('devBadge').textContent = meta.device_label || 'Founder-PC';
+    const score = d.health_score ?? 80;
+    document.getElementById('scoreNum').textContent = score;
+    const arc = document.getElementById('scoreArc');
+    arc.style.strokeDashoffset = Math.round(283 * (1 - score / 100));
+    arc.style.stroke = score >= 80 ? '#2DD4BF' : score >= 60 ? '#F59E0B' : '#EF4444';
+    document.getElementById('moodTitle').textContent = score >= 80 ? '😊 ونيسك رايق ومبسوط' : score >= 60 ? '🙂 ونيسك حاسس بشوية زحمة' : '😮‍💨 ونيسك محتاج يرتاح شوية';
+    document.getElementById('moodSub').textContent = 'الذاكرة ' + Math.round(d.ram_percent) + '% · ملفات مؤقتة آمنة: ' + d.temp_reclaimable_mb.toFixed(0) + ' MB';
+    document.getElementById('liveChip').textContent = '● ' + Math.round((meta.elapsed_us||0)/1000) + 'ms · Net ' + (d.net_ok ? d.net_latency_ms + 'ms' : 'OFF');
+    document.getElementById('ramPct').textContent = Math.round(d.ram_percent) + '%';
+    document.getElementById('ramBar').style.width = Math.min(100, d.ram_percent) + '%';
+    document.getElementById('ramGb').textContent = (d.ram_used_mb/1024).toFixed(1) + ' / ' + (d.ram_total_mb/1024).toFixed(1) + ' GB';
+    document.getElementById('cpuPct').textContent = Math.round(d.cpu_percent) + '%';
+    document.getElementById('cpuBar').style.width = Math.min(100, d.cpu_percent) + '%';
+    document.getElementById('cpuNote').textContent = d.cpu_percent < 35 ? 'بارد وهادي' : 'شغال بمجهود';
+    const procs = (d.top_processes || []).slice(0, 4);
+    const maxMb = Math.max(...procs.map(p => p.rss_mb), 500);
+    document.getElementById('appsList').innerHTML = procs.map(p => {
+      const clean = p.name.replace(/\.exe$/i, '');
+      const pct = Math.min(100, Math.round(p.rss_mb / maxMb * 100));
+      const size = p.rss_mb >= 1024 ? (p.rss_mb/1024).toFixed(1) + ' GB' : Math.round(p.rss_mb) + ' MB';
+      return '<div class="app-row"><div class="app-head"><span>' + clean + '</span><span style="direction:ltr;color:var(--gold)">' + size + '</span></div><div class="bar-bg"><div class="bar-fg" style="width:' + pct + '%;background:var(--teal)"></div></div></div>';
+    }).join('');
+    setAck('✓ تم التحديث الساعة ' + nowStr() + ' (' + Math.round((meta.elapsed_us||0)/1000) + 'ms)');
+  } catch (e) {
+    setAck('انقطع الاتصال بالسيرفر (' + e.message + ') — تأكد إن النفق شغّال وأعد المحاولة', true);
+  } finally {
+    btn.disabled = false; btn.textContent = '🔄 تحديث القراءة الآن';
+  }
+}
+
+async function copyWanisCard() {
+  try {
+    const { parsed } = await callMcp('wanis_companion_card');
+    if (navigator.clipboard) await navigator.clipboard.writeText(parsed.whatsapp_card || '').catch(() => {});
+    showToast('💚 تم نسخ كارت ونيس للواتساب!');
+  } catch (e) { setAck('تعذر جلب كارت ونيس: ' + e.message, true); }
+}
+
+async function refreshNet() {
+  const btn = document.getElementById('btnRefreshNet');
+  btn.disabled = true; btn.textContent = '⏳ جاري فحص الراوتر والبلوتوث...';
+  setAck('⏳ جاري فحص الراوتر والإنترنت والبلوتوث...');
+  try {
+    const [netRes, btRes] = await Promise.all([callMcp('network_doctor'), callMcp('bluetooth_bridge_status')]);
+    const n = netRes.parsed, bt = btRes.parsed;
+    document.getElementById('rawNet').textContent = JSON.stringify({network:n, bluetooth:bt}, null, 2);
+    document.getElementById('nRouter').className = 'ncirc ' + (n.router_reachable ? '' : 'fail');
+    document.getElementById('nNet').className = 'ncirc ' + (n.raw_ip_internet_ok && n.dns_ok ? '' : n.raw_ip_internet_ok ? 'warn' : 'fail');
+    document.getElementById('netLine').className = 'nline ' + (n.raw_ip_internet_ok ? '' : 'fail');
+    document.getElementById('sRouter').textContent = n.router_addr ? n.router_addr.split(':')[0] : (n.router_reachable ? 'OK' : 'مفصول');
+    document.getElementById('sNet').textContent = n.raw_ip_internet_ok ? (n.latency_ms + 'ms · DNS ' + (n.dns_ok ? '✓' : '✗')) : 'فاصل ✗';
+    document.getElementById('netVerdict').textContent = n.diagnosis_ar;
+    document.getElementById('netFix').textContent = n.simplest_fix_ar;
+    document.getElementById('btSummary').textContent = bt.summary_ar + (bt.paired_count ? ' (' + bt.paired_devices.map(p=>p.name).slice(0,3).join('، ') + ')' : '');
+    setAck('✓ تم فحص الشبكة والبلوتوث الساعة ' + nowStr());
+  } catch (e) {
+    setAck('تعذر فحص الشبكة (' + e.message + ') — انقطع الاتصال بالسيرفر', true);
+  } finally {
+    btn.disabled = false; btn.textContent = '🔄 افحص الراوتر والبلوتوث الآن';
+  }
+}
+
+async function refreshFleet() {
+  const btn = document.getElementById('btnRefreshFleet');
+  btn.disabled = true; btn.textContent = '⏳ جاري تحميل الأجهزة...';
+  setAck('⏳ جاري جلب الأجهزة والبروفايل...');
+  try {
+    const [fRes, pRes] = await Promise.all([callMcp('fleet_devices'), callMcp('profile_get')]);
+    const f = fRes.parsed, p = pRes.parsed;
+    document.getElementById('rawFleet').textContent = JSON.stringify({fleet:f, profile:p}, null, 2);
+    document.getElementById('profName').textContent = p.signed_in ? ('@' + p.handle + ' · ' + p.display_name) : 'Guest (شغّال بدون حساب)';
+    document.getElementById('fleetList').innerHTML = (f.devices || []).map(dev =>
+      '<div class="fleet-item ' + (dev.is_active ? 'active' : '') + '"><div><div style="font-weight:800;font-size:15px">💻 ' + dev.label + '</div><div style="font-size:12px;color:var(--mut)">' + dev.os + ' · ' + dev.role + '</div></div><span class="live-chip">' + (dev.is_active ? 'ACTIVE' : 'Switch') + '</span></div>'
+    ).join('');
+    setAck('✓ تم تحديث الأسطول الساعة ' + nowStr());
+  } catch (e) {
+    setAck('تعذر تحميل الأجهزة (' + e.message + ')', true);
+  } finally {
+    btn.disabled = false; btn.textContent = '🔄 تحديث قائمة الأجهزة';
+  }
+}
+refreshHome();
+</script>
+</body>
+</html>
