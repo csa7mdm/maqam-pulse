@@ -20,6 +20,8 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
+const EMBED_STUDIO_HTML: &str = include_str!("../../../studio/index.html");
+
 struct CliConfig {
     persona_id: String,
     theme_id: String,
@@ -538,51 +540,52 @@ mod win32_overlay {
         let _ = fs::write(p, "1");
     }
 
-    fn resolve_studio_path() -> Option<PathBuf> {
-        let cwd_candidate = PathBuf::from("studio").join("index.html");
-        if cwd_candidate.is_file() {
-            return Some(cwd_candidate);
+    fn log_line(msg: &str) {
+        let p = first_run_marker_path()
+            .parent()
+            .map(|d| d.join("zen-pulse.log"))
+            .unwrap_or_else(|| env::temp_dir().join("zen-pulse.log"));
+        if let Some(dir) = p.parent() {
+            let _ = fs::create_dir_all(dir);
         }
-        if let Ok(exe) = env::current_exe() {
-            let mut dir = exe.parent();
-            for _ in 0..4 {
-                if let Some(d) = dir {
-                    let cand = d.join("studio").join("index.html");
-                    if cand.is_file() {
-                        return Some(cand);
-                    }
-                    dir = d.parent();
-                }
-            }
+        if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(p) {
+            use std::io::Write;
+            let _ = writeln!(f, "{msg}");
         }
-        None
+    }
+
+    /// Always resolves a guaranteed space-free local `studio.html` (embedded fallback works
+    /// even if `zen-pulse.exe` is copied alone to Desktop/USB!).
+    pub(crate) fn ensure_studio_html() -> PathBuf {
+        let dir = first_run_marker_path()
+            .parent()
+            .map(PathBuf::from)
+            .unwrap_or_else(env::temp_dir);
+        let _ = fs::create_dir_all(&dir);
+        let out = dir.join("studio.html");
+        let _ = fs::write(&out, EMBED_STUDIO_HTML);
+        out
     }
 
     /// Native Win32 ShellExecuteW — ZERO black cmd window, opens directly in default browser!
-    fn open_studio_native(hwnd: HWND, hash_section: &str) {
-        if let Some(path) = resolve_studio_path() {
-            let url = if hash_section.is_empty() {
-                path.to_string_lossy().to_string()
-            } else {
-                format!(
-                    "file:///{}#{}",
-                    path.to_string_lossy().replace('\\', "/"),
-                    hash_section
-                )
-            };
-            let op = to_wide("open");
-            let target = to_wide(&url);
-            unsafe {
-                let _ = ShellExecuteW(
-                    hwnd,
-                    op.as_ptr(),
-                    target.as_ptr(),
-                    ptr::null(),
-                    ptr::null(),
-                    SW_SHOWNORMAL,
-                );
-            }
-        }
+    fn open_studio_native(hwnd: HWND, section: &str) {
+        let path = ensure_studio_html();
+        let target_str = path.to_string_lossy().to_string();
+        let op = to_wide("open");
+        let target = to_wide(&target_str);
+        let rc = unsafe {
+            ShellExecuteW(
+                hwnd,
+                op.as_ptr(),
+                target.as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        log_line(&format!(
+            "open_studio_native(section='{section}', path='{target_str}') -> rc={rc}"
+        ));
     }
 
     unsafe fn add_tray_icon(hwnd: HWND) {
@@ -1286,9 +1289,9 @@ mod win32_overlay {
         add(CMD_THEME_WASHI, "Theme: Washi Dark (Japanese)");
         add(CMD_THEME_CAIRO, "Theme: Cairo Sand (Warm)");
         sep();
-        add(CMD_PERSONA_EG, "Persona: Egyptian Zen (مصري)");
-        add(CMD_PERSONA_KYOTO, "Persona: Kyoto Calm");
-        add(CMD_PERSONA_DATA, "Persona: Pure Data (Numbers Only)");
+        add(CMD_PERSONA_EG, "Language: Arabic / Egyptian (عربي مصري)");
+        add(CMD_PERSONA_KYOTO, "Language: English (Kyoto Calm)");
+        add(CMD_PERSONA_DATA, "Language: Numbers Only (Pure Data)");
         sep();
         add(CMD_STUDIO, "Open Theme & Charm Studio");
         add(CMD_MCP_SETUP, "Connect AI / MCP (Claude, Antigravity, ChatGPT)");
@@ -1361,7 +1364,10 @@ mod win32_overlay {
                         capture_current_pos(hwnd, s);
                         s.pinned_expanded = true;
                         s.expanded = true;
-                        s.show_onboarding = true;
+                        s.show_onboarding = !s.show_onboarding;
+                        if !s.show_onboarding {
+                            mark_onboarded();
+                        }
                         need_geom = true;
                         need_paint = true;
                     }
@@ -1686,5 +1692,21 @@ mod win32_overlay {
                 s.player.stop();
             }
         });
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::win32_overlay;
+    use std::fs;
+
+    #[test]
+    fn embedded_studio_extracts_cleanly() {
+        let path = win32_overlay::ensure_studio_html();
+        assert!(path.is_file(), "studio.html must exist at {:?}", path);
+        let html = fs::read_to_string(&path).expect("readable studio.html");
+        assert!(html.contains("id=\"mcp\""));
+        assert!(html.contains("id=\"help\""));
+        assert!(html.contains("Nile Dusk"));
     }
 }
