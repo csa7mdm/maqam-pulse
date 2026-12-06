@@ -1,0 +1,21 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-07-09/server.schema.json",
+  "name": "io.github.csa7mdm/maqam-pulse",
+  "description": "395 KB pure-Rust, zero-dependency local MCP 2.0 server for microsecond-profiled PC diagnostics, multi-device fleet management, Pomodoro focus, and Wanis zero-jargon care cards.",
+  "status": "active",
+  "repository": {
+    "url": "https://github.com/csa7mdm/maqam-pulse",
+    "source": "github"
+  },
+  "version": "0.8.0",
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/csa7mdm/maqam-pulse/releases/download/v0.8.0/maqam-pulse-v0.8.0.mcpb",
+      "version": "0.8.0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

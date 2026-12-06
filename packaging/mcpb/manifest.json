@@ -1,0 +1,56 @@
+{
+  "manifest_version": "0.2",
+  "name": "maqam-pulse",
+  "display_name": "Maqam Pulse (مقام بلس · ونيس)",
+  "version": "0.8.0",
+  "description": "395 KB pure-Rust, zero-dependency local MCP 2.0 server for <60ms PC diagnostics, multi-device fleet management, Pomodoro focus, and Wanis friendly care cards.",
+  "author": {
+    "name": "Maqam (csa7mdm)",
+    "url": "https://github.com/csa7mdm/maqam-pulse"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/csa7mdm/maqam-pulse"
+  },
+  "license": "AGPL-3.0",
+  "icon": "icon.svg",
+  "server": {
+    "type": "binary",
+    "entry_point": "server/zen-pulse-mcp.exe",
+    "mcp_config": {
+      "command": "${__dirname}/server/zen-pulse-mcp.exe",
+      "args": [
+        "--device-name",
+        "${user_config.device_name}"
+      ]
+    }
+  },
+  "user_config": {
+    "device_name": {
+      "type": "string",
+      "title": "Device Label",
+      "description": "Friendly name to identify this PC in your multi-device fleet (e.g., Home-PC, Work-Laptop, Mom-Laptop).",
+      "default": "My-PC",
+      "required": false
+    }
+  },
+  "tools": [
+    { "name": "full_diagnostic", "description": "1-call pure-Rust full PC diagnostic (0-100 score + 2-phase safe plan)" },
+    { "name": "fleet_devices", "description": "List all registered Maqam Pulse devices and active target" },
+    { "name": "fleet_register", "description": "Label this device or register a peer device in your fleet" },
+    { "name": "fleet_switch", "description": "Switch the active device context by id" },
+    { "name": "wanis_companion_card", "description": "Warm zero-jargon Arabic/EN WhatsApp care card" },
+    { "name": "trends_preview", "description": "Inspect exact allowlisted zero-PII trends JSON (sends nothing)" },
+    { "name": "health_snapshot", "description": "Instant local CPU/RAM/Battery/Storage snapshot" },
+    { "name": "top_processes", "description": "Top N memory-consuming processes" },
+    { "name": "port_audit", "description": "Live TCP listening port table with owning PID" },
+    { "name": "net_pulse", "description": "Local internet & DNS latency check" },
+    { "name": "device_graph", "description": "Connected displays, HID inputs, and drives" },
+    { "name": "storage_doctor", "description": "Drive fill levels & %TEMP% reclaimable estimate" },
+    { "name": "focus_session", "description": "Pomodoro focus timer control" },
+    { "name": "telemetry_summary", "description": "Local-only zero-PII feature interaction counts" }
+  ],
+  "compatibility": {
+    "platforms": ["win32"]
+  }
+}

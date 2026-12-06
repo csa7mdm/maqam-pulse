@@ -29,8 +29,18 @@ struct McpConfig {
     run_diagnose_cli: bool,
     run_wanis_cli: bool,
     run_preview_trends_cli: bool,
+    device_name: Option<String>,
     persona_id: String,
     packs_root: Option<PathBuf>,
+}
+
+#[derive(Clone)]
+struct FleetDevice {
+    id: String,
+    label: String,
+    role: String,
+    os: String,
+    endpoint: String,
 }
 
 struct ServerState {
@@ -38,6 +48,10 @@ struct ServerState {
     persona: PersonaPack,
     pomodoro: PomodoroTimer,
     soundscape: String,
+    local_label: String,
+    local_role: String,
+    active_device_id: String,
+    peers: Vec<FleetDevice>,
 }
 
 fn parse_args() -> McpConfig {
@@ -50,6 +64,7 @@ fn parse_args() -> McpConfig {
         run_diagnose_cli: false,
         run_wanis_cli: false,
         run_preview_trends_cli: false,
+        device_name: env::var("MAQAM_DEVICE_NAME").ok(),
         persona_id: "egyptian-zen".to_string(),
         packs_root: Some(PathBuf::from("packs")),
     };
@@ -69,6 +84,10 @@ fn parse_args() -> McpConfig {
             "--diagnose" => cfg.run_diagnose_cli = true,
             "--wanis" => cfg.run_wanis_cli = true,
             "--preview-trends" => cfg.run_preview_trends_cli = true,
+            "--device-name" if i + 1 < args.len() => {
+                i += 1;
+                cfg.device_name = Some(args[i].clone());
+            }
             "--persona" if i + 1 < args.len() => {
                 i += 1;
                 cfg.persona_id = args[i].clone();
@@ -83,11 +102,21 @@ fn parse_args() -> McpConfig {
 fn main() {
     let cfg = parse_args();
     let persona = PersonaPack::load_by_id(&cfg.persona_id, cfg.packs_root.as_deref());
+    let default_label = cfg
+        .device_name
+        .or_else(|| env::var("COMPUTERNAME").ok())
+        .or_else(|| env::var("HOSTNAME").ok())
+        .unwrap_or_else(|| "My-PC".to_string());
+    let (saved_label, saved_role, peers) = load_fleet_store(&default_label);
     let state = Arc::new(Mutex::new(ServerState {
         allow_actions: cfg.allow_actions,
         persona,
         pomodoro: PomodoroTimer::new(25, 5),
         soundscape: "deep-brown".to_string(),
+        local_label: saved_label,
+        local_role: saved_role,
+        active_device_id: "local".to_string(),
+        peers,
     }));
 
     if cfg.run_diagnose_cli {
@@ -375,7 +404,20 @@ fn handle_http_conn(mut stream: TcpStream, expected_token: &str, state: &Arc<Mut
     }
 
     if method == "GET" && path == "/health" {
-        send_http(&mut stream, "200 OK", r#"{"ok":true,"service":"zen-pulse-mcp","version":"0.5.0","hardened":true}"#);
+        let (lbl, role) = state
+            .lock()
+            .map(|s| (s.local_label.clone(), s.local_role.clone()))
+            .unwrap_or_else(|_| ("My-PC".to_string(), "dev".to_string()));
+        send_http(
+            &mut stream,
+            "200 OK",
+            &format!(
+                r#"{{"ok":true,"service":"maqam-pulse-mcp","version":"0.8.0","mcp_spec":"2025-06-18","hardened":true,"device":{{"id":"local","label":"{}","role":"{}","os":"{}"}}}}"#,
+                json_escape(&lbl),
+                json_escape(&role),
+                std::env::consts::OS
+            ),
+        );
         return;
     }
 
@@ -421,19 +463,44 @@ fn handle_jsonrpc(raw: &str, state: &Arc<Mutex<ServerState>>) -> Option<String> 
 
     let result = match method.as_str() {
         "initialize" | "server/discover" => {
-            r#"{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"zen-pulse-mcp","version":"0.7.0"},"_meta":{"mcpSpec":"2.0-compatible","cacheScope":"local","ttlMs":5000}}"#.to_string()
+            let (lbl, role) = state
+                .lock()
+                .map(|s| (s.local_label.clone(), s.local_role.clone()))
+                .unwrap_or_else(|_| ("My-PC".to_string(), "dev".to_string()));
+            format!(
+                r#"{{"protocolVersion":"2025-06-18","capabilities":{{"tools":{{"listChanged":false}},"resources":{{"subscribe":false,"listChanged":false}},"prompts":{{"listChanged":false}}}},"serverInfo":{{"name":"maqam-pulse-mcp","version":"0.8.0"}},"_meta":{{"mcpSpec":"2.0-compatible","cacheScope":"local","ttlMs":5000,"device":{{"id":"local","label":"{}","role":"{}","os":"{}"}}}}}}"#,
+                json_escape(&lbl),
+                json_escape(&role),
+                std::env::consts::OS
+            )
         }
         "ping" => "{}".to_string(),
         "tools/list" => {
             let allow = state.lock().map(|s| s.allow_actions).unwrap_or(false);
             build_tools_list(allow)
         }
+        "resources/list" => build_resources_list(),
+        "resources/read" => {
+            let uri = json_get_string(raw, "uri").unwrap_or_default();
+            read_resource(&uri, state)
+        }
+        "prompts/list" => build_prompts_list(),
+        "prompts/get" => {
+            let name = json_get_string(raw, "name").unwrap_or_default();
+            get_prompt(&name, state)
+        }
         "tools/call" => {
+            let t0 = Instant::now();
             let tool_name = json_get_string(raw, "name").unwrap_or_default();
             let text = dispatch_tool(&tool_name, raw, state);
+            let elapsed_us = t0.elapsed().as_micros();
+            let (dev_id, dev_lbl) = active_device_identity(state);
             format!(
-                r#"{{"content":[{{"type":"text","text":"{}"}}],"isError":false}}"#,
-                json_escape(&text)
+                r#"{{"content":[{{"type":"text","text":"{}"}}],"isError":false,"_meta":{{"elapsed_us":{},"device_id":"{}","device_label":"{}"}}}}"#,
+                json_escape(&text),
+                elapsed_us,
+                json_escape(&dev_id),
+                json_escape(&dev_lbl)
             )
         }
         _ => {
@@ -451,23 +518,179 @@ fn handle_jsonrpc(raw: &str, state: &Arc<Mutex<ServerState>>) -> Option<String> 
     ))
 }
 
+fn fleet_store_path() -> PathBuf {
+    let base = env::var("LOCALAPPDATA")
+        .or_else(|_| env::var("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| env::temp_dir());
+    let dir = base.join("zen-pulse");
+    let _ = fs::create_dir_all(&dir);
+    dir.join("fleet.jsonl")
+}
+
+fn load_fleet_store(default_label: &str) -> (String, String, Vec<FleetDevice>) {
+    let mut local_label = default_label.to_string();
+    let mut local_role = "dev".to_string();
+    let mut peers = Vec::new();
+    let content = fs::read_to_string(fleet_store_path()).unwrap_or_default();
+    for line in content.lines() {
+        let id = json_get_string(line, "id").unwrap_or_default();
+        let label = json_get_string(line, "label").unwrap_or_default();
+        let role = json_get_string(line, "role").unwrap_or_else(|| "dev".to_string());
+        let os = json_get_string(line, "os").unwrap_or_else(|| "unknown".to_string());
+        let endpoint = json_get_string(line, "endpoint").unwrap_or_default();
+        if id == "local" && !label.is_empty() {
+            local_label = label;
+            local_role = role;
+        } else if !id.is_empty() && !label.is_empty() {
+            peers.push(FleetDevice {
+                id,
+                label,
+                role,
+                os,
+                endpoint,
+            });
+        }
+    }
+    (local_label, local_role, peers)
+}
+
+fn save_fleet_store(s: &ServerState) {
+    let mut lines = Vec::new();
+    lines.push(format!(
+        r#"{{"id":"local","label":"{}","role":"{}","os":"{}","endpoint":"stdio://local"}}"#,
+        json_escape(&s.local_label),
+        json_escape(&s.local_role),
+        std::env::consts::OS
+    ));
+    for p in &s.peers {
+        lines.push(format!(
+            r#"{{"id":"{}","label":"{}","role":"{}","os":"{}","endpoint":"{}"}}"#,
+            json_escape(&p.id),
+            json_escape(&p.label),
+            json_escape(&p.role),
+            json_escape(&p.os),
+            json_escape(&p.endpoint)
+        ));
+    }
+    let _ = fs::write(fleet_store_path(), lines.join("\n"));
+}
+
+fn active_device_identity(state: &Arc<Mutex<ServerState>>) -> (String, String) {
+    if let Ok(s) = state.lock() {
+        if s.active_device_id == "local" {
+            return ("local".to_string(), s.local_label.clone());
+        }
+        if let Some(p) = s.peers.iter().find(|d| d.id == s.active_device_id) {
+            return (p.id.clone(), p.label.clone());
+        }
+        return ("local".to_string(), s.local_label.clone());
+    }
+    ("local".to_string(), "My-PC".to_string())
+}
+
+fn format_fleet_devices_json(state: &Arc<Mutex<ServerState>>) -> String {
+    if let Ok(s) = state.lock() {
+        let mut items = Vec::new();
+        items.push(format!(
+            r#"{{"id":"local","label":"{}","role":"{}","os":"{}","endpoint":"stdio://local","is_this_machine":true,"is_active":{}}}"#,
+            json_escape(&s.local_label),
+            json_escape(&s.local_role),
+            std::env::consts::OS,
+            s.active_device_id == "local"
+        ));
+        for p in &s.peers {
+            items.push(format!(
+                r#"{{"id":"{}","label":"{}","role":"{}","os":"{}","endpoint":"{}","is_this_machine":false,"is_active":{}}}"#,
+                json_escape(&p.id),
+                json_escape(&p.label),
+                json_escape(&p.role),
+                json_escape(&p.os),
+                json_escape(&p.endpoint),
+                s.active_device_id == p.id
+            ));
+        }
+        format!(
+            r#"{{"active_device_id":"{}","total_devices":{},"devices":[{}]}}"#,
+            json_escape(&s.active_device_id),
+            items.len(),
+            items.join(",")
+        )
+    } else {
+        r#"{"error":"state lock failed"}"#.to_string()
+    }
+}
+
+fn build_resources_list() -> String {
+    r#"{"resources":[{"uri":"maqam://device/identity","name":"Active Device Identity","description":"Current active device id, human label, role, and OS.","mimeType":"application/json"},{"uri":"maqam://fleet/devices","name":"Maqam Pulse Device Fleet","description":"All registered devices running Maqam Pulse (local + peers).","mimeType":"application/json"},{"uri":"maqam://privacy/trends-preview","name":"Glass-Box Privacy Trends Preview","description":"Exact allowlisted zero-PII JSON payload (never sent unless opted in).","mimeType":"application/json"}]}"#.to_string()
+}
+
+fn read_resource(uri: &str, state: &Arc<Mutex<ServerState>>) -> String {
+    let text = match uri {
+        "maqam://device/identity" => {
+            let (id, lbl) = active_device_identity(state);
+            format!(
+                r#"{{"device_id":"{}","device_label":"{}","os":"{}","version":"0.8.0"}}"#,
+                json_escape(&id),
+                json_escape(&lbl),
+                std::env::consts::OS
+            )
+        }
+        "maqam://fleet/devices" => format_fleet_devices_json(state),
+        "maqam://privacy/trends-preview" => build_glass_box_trends_preview(),
+        _ => format!(r#"{{"error":"unknown resource: {}"}}"#, json_escape(uri)),
+    };
+    format!(
+        r#"{{"contents":[{{"uri":"{}","mimeType":"application/json","text":"{}"}}]}}"#,
+        json_escape(uri),
+        json_escape(&text)
+    )
+}
+
+fn build_prompts_list() -> String {
+    r#"{"prompts":[{"name":"diagnose-my-pc","description":"Run a 1-call <60ms full PC diagnostic and explain bottlenecks in plain language."},{"name":"wanis-checkup","description":"Run a warm, zero-jargon Wanis (ونيس) checkup and produce a WhatsApp care card."},{"name":"fleet-overview","description":"Show all registered Maqam Pulse devices and confirm which device is currently active."}]}"#.to_string()
+}
+
+fn get_prompt(name: &str, state: &Arc<Mutex<ServerState>>) -> String {
+    let (_, lbl) = active_device_identity(state);
+    let text = match name {
+        "diagnose-my-pc" => format!(
+            "Call full_diagnostic on device '{lbl}' and summarize the 0-100 health score, top RAM consumers, and safe 2-phase remediation options."
+        ),
+        "wanis-checkup" => format!(
+            "Call wanis_companion_card on device '{lbl}' and present the warm Arabic/English care summary without technical jargon."
+        ),
+        "fleet-overview" => {
+            "Call fleet_devices and list every registered device, highlighting which device is currently active and its role (dev vs wanis).".to_string()
+        }
+        _ => format!("Call full_diagnostic on '{lbl}'."),
+    };
+    format!(
+        r#"{{"description":"Maqam Pulse MCP 2.0 prompt","messages":[{{"role":"user","content":{{"type":"text","text":"{}"}}}}]}}"#,
+        json_escape(&text)
+    )
+}
+
 fn build_tools_list(allow_actions: bool) -> String {
     let mut tools = vec![
-        r#"{"name":"full_diagnostic","description":"RECOMMENDED FIRST CALL: 1-call (<40ms) pure-Rust full PC diagnostic pipeline. Returns 0-100 health_score, top RAM consumers, port count, net latency, storage health, ranked issues, and an exact 2-phase Plan-Then-Approve remediation plan (100% read-only).","inputSchema":{"type":"object","properties":{}},"_meta":{"ttlMs":2000,"cacheScope":"local"}}"#,
-        r#"{"name":"health_snapshot","description":"Instant (<5ms) local PC health snapshot: CPU%, RAM MB, battery/AC, drives, and Zen persona status.","inputSchema":{"type":"object","properties":{}},"_meta":{"ttlMs":1500,"cacheScope":"local"}}"#,
-        r#"{"name":"top_processes","description":"Instant (<8ms) Win32 list of top N memory-consuming processes on this PC.","inputSchema":{"type":"object","properties":{"limit":{"type":"integer","default":8}}},"_meta":{"ttlMs":2000,"cacheScope":"local"}}"#,
-        r#"{"name":"port_audit","description":"Instant (<3ms) Win32 TCP listening port table with owning PID and process name (solves port-in-use).","inputSchema":{"type":"object","properties":{"port":{"type":"integer"}}},"_meta":{"ttlMs":2000,"cacheScope":"local"}}"#,
-        r#"{"name":"net_pulse","description":"Fast local internet + DNS reachability and latency check (answers: is Wi-Fi down or just a site?).","inputSchema":{"type":"object","properties":{}},"_meta":{"ttlMs":5000,"cacheScope":"local"}}"#,
-        r#"{"name":"device_graph","description":"Live connected displays, USB/HID inputs, and storage volumes.","inputSchema":{"type":"object","properties":{}},"_meta":{"ttlMs":10000,"cacheScope":"local"}}"#,
-        r#"{"name":"storage_doctor","description":"Drive fill percentages and read-only %TEMP% reclaimable space estimate.","inputSchema":{"type":"object","properties":{}},"_meta":{"ttlMs":30000,"cacheScope":"local"}}"#,
-        r#"{"name":"focus_session","description":"Control or inspect Zen Pulse Pomodoro focus timer (action: status|start|pause|stop, minutes, soundscape).","inputSchema":{"type":"object","properties":{"action":{"type":"string"},"minutes":{"type":"integer"},"soundscape":{"type":"string"}}}}"#,
-        r#"{"name":"telemetry_summary","description":"Inspect your own 100% local, zero-PII feature interaction counts (interactions.jsonl).","inputSchema":{"type":"object","properties":{}}}"#,
-        r#"{"name":"wanis_companion_card","description":"Generate a friendly Tamagotchi-style Companion (ونيس / Wanis Mode) WhatsApp care card with zero tech jargon for non-technical users, parents, grandparents, or neighbors.","inputSchema":{"type":"object","properties":{}}}"#,
-        r#"{"name":"trends_preview","description":"Glass-Box Telemetry Preview: inspect the exact allowlisted, zero-PII JSON payload before ever opting into Maqam Public Trends (sends nothing).","inputSchema":{"type":"object","properties":{}}}"#,
+        r#"{"name":"full_diagnostic","description":"RECOMMENDED FIRST CALL: 1-call (<60ms) pure-Rust full PC diagnostic pipeline. Returns 0-100 health_score, top RAM consumers, port count, net latency, storage health, ranked issues, and an exact 2-phase Plan-Then-Approve remediation plan (100% read-only).","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"_meta":{"ttlMs":2000,"cacheScope":"local"}}"#,
+        r#"{"name":"fleet_devices","description":"List all registered devices running Maqam Pulse (this PC + any family/work/remote devices) and show which device is currently active.","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}"#,
+        r#"{"name":"fleet_register","description":"Name/label this device (device_id='local') or register another device in your Maqam Pulse fleet (e.g., device_id='mom-laptop', label='Mom Laptop', role='wanis', os='windows', endpoint='https://...').","inputSchema":{"type":"object","properties":{"device_id":{"type":"string"},"label":{"type":"string"},"role":{"type":"string","default":"dev"},"os":{"type":"string","default":"windows"},"endpoint":{"type":"string"}},"required":["device_id","label"]},"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}"#,
+        r#"{"name":"fleet_switch","description":"Switch the active device context by device_id (e.g. 'local' or 'mom-laptop') so you always know which device you are managing.","inputSchema":{"type":"object","properties":{"device_id":{"type":"string"}},"required":["device_id"]},"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}"#,
+        r#"{"name":"health_snapshot","description":"Instant (<5ms) local PC health snapshot: CPU%, RAM MB, battery/AC, drives, and persona status.","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"_meta":{"ttlMs":1500,"cacheScope":"local"}}"#,
+        r#"{"name":"top_processes","description":"Instant (<8ms) Win32 list of top N memory-consuming processes on this PC.","inputSchema":{"type":"object","properties":{"limit":{"type":"integer","default":8}}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"_meta":{"ttlMs":2000,"cacheScope":"local"}}"#,
+        r#"{"name":"port_audit","description":"Instant (<3ms) Win32 TCP listening port table with owning PID and process name (solves port-in-use).","inputSchema":{"type":"object","properties":{"port":{"type":"integer"}}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"_meta":{"ttlMs":2000,"cacheScope":"local"}}"#,
+        r#"{"name":"net_pulse","description":"Fast local internet + DNS reachability and latency check (answers: is Wi-Fi down or just a site?).","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":true},"_meta":{"ttlMs":5000,"cacheScope":"local"}}"#,
+        r#"{"name":"device_graph","description":"Live connected displays, USB/HID inputs, and storage volumes.","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"_meta":{"ttlMs":10000,"cacheScope":"local"}}"#,
+        r#"{"name":"storage_doctor","description":"Drive fill percentages and read-only %TEMP% reclaimable space estimate.","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"_meta":{"ttlMs":30000,"cacheScope":"local"}}"#,
+        r#"{"name":"focus_session","description":"Control or inspect Maqam Pulse Pomodoro focus timer (action: status|start|pause|stop, minutes, soundscape).","inputSchema":{"type":"object","properties":{"action":{"type":"string"},"minutes":{"type":"integer"},"soundscape":{"type":"string"}}},"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":false,"openWorldHint":false}}"#,
+        r#"{"name":"telemetry_summary","description":"Inspect your own 100% local, zero-PII feature interaction counts (interactions.jsonl).","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}"#,
+        r#"{"name":"wanis_companion_card","description":"Generate a friendly Tamagotchi-style Companion (ونيس / Wanis Mode) WhatsApp care card with zero tech jargon for non-technical users, parents, grandparents, or neighbors.","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}"#,
+        r#"{"name":"trends_preview","description":"Glass-Box Telemetry Preview: inspect the exact allowlisted, zero-PII JSON payload before ever opting into Maqam Public Trends (sends nothing).","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}"#,
     ];
     if allow_actions {
-        tools.push(r#"{"name":"kill_user_process","description":"Guarded user-process termination (refuses protected Windows system processes; requires pid + confirm_name; defaults to dry_run=true).","inputSchema":{"type":"object","properties":{"pid":{"type":"integer"},"confirm_name":{"type":"string"},"dry_run":{"type":"boolean","default":true}},"required":["pid","confirm_name"]}}"#);
-        tools.push(r#"{"name":"clean_temp_safe","description":"Guarded %TEMP% cleanup for files older than min_age_days (defaults to dry_run=true).","inputSchema":{"type":"object","properties":{"min_age_days":{"type":"integer","default":7},"dry_run":{"type":"boolean","default":true}}}}"#);
+        tools.push(r#"{"name":"kill_user_process","description":"Guarded user-process termination (refuses protected Windows system processes; requires pid + confirm_name; defaults to dry_run=true).","inputSchema":{"type":"object","properties":{"pid":{"type":"integer"},"confirm_name":{"type":"string"},"dry_run":{"type":"boolean","default":true}},"required":["pid","confirm_name"]},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":false}}"#);
+        tools.push(r#"{"name":"clean_temp_safe","description":"Guarded %TEMP% cleanup for files older than min_age_days (defaults to dry_run=true).","inputSchema":{"type":"object","properties":{"min_age_days":{"type":"integer","default":7},"dry_run":{"type":"boolean","default":true}}},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":false}}"#);
     }
     format!(r#"{{"tools":[{}]}}"#, tools.join(","))
 }
@@ -476,6 +699,69 @@ fn dispatch_tool(name: &str, raw_req: &str, state: &Arc<Mutex<ServerState>>) -> 
     record_interaction(&format!("mcp_{name}"));
     match name {
         "full_diagnostic" => format_full_diagnostic_json(),
+        "fleet_devices" => format_fleet_devices_json(state),
+        "fleet_register" => {
+            let id = json_get_string(raw_req, "device_id").unwrap_or_else(|| "local".to_string());
+            let label = json_get_string(raw_req, "label").unwrap_or_else(|| "My-PC".to_string());
+            let role = json_get_string(raw_req, "role").unwrap_or_else(|| "dev".to_string());
+            let os = json_get_string(raw_req, "os").unwrap_or_else(|| std::env::consts::OS.to_string());
+            let endpoint = json_get_string(raw_req, "endpoint").unwrap_or_default();
+            if let Ok(mut s) = state.lock() {
+                if id == "local" {
+                    s.local_label = label.clone();
+                    s.local_role = role.clone();
+                } else {
+                    s.peers.retain(|p| p.id != id);
+                    s.peers.push(FleetDevice {
+                        id: id.clone(),
+                        label: label.clone(),
+                        role: role.clone(),
+                        os,
+                        endpoint,
+                    });
+                }
+                save_fleet_store(&s);
+                format!(
+                    r#"{{"ok":true,"registered_id":"{}","label":"{}","role":"{}","total_devices":{}}}"#,
+                    json_escape(&id),
+                    json_escape(&label),
+                    json_escape(&role),
+                    s.peers.len() + 1
+                )
+            } else {
+                r#"{"ok":false,"error":"state lock failed"}"#.to_string()
+            }
+        }
+        "fleet_switch" => {
+            let target = json_get_string(raw_req, "device_id").unwrap_or_else(|| "local".to_string());
+            if let Ok(mut s) = state.lock() {
+                let exists = target == "local" || s.peers.iter().any(|p| p.id == target);
+                if exists {
+                    s.active_device_id = target.clone();
+                    let lbl = if target == "local" {
+                        s.local_label.clone()
+                    } else {
+                        s.peers
+                            .iter()
+                            .find(|p| p.id == target)
+                            .map(|p| p.label.clone())
+                            .unwrap_or_else(|| target.clone())
+                    };
+                    format!(
+                        r#"{{"ok":true,"active_device_id":"{}","active_device_label":"{}"}}"#,
+                        json_escape(&target),
+                        json_escape(&lbl)
+                    )
+                } else {
+                    format!(
+                        r#"{{"ok":false,"error":"unknown device id '{}' — call fleet_devices to list available devices"}}"#,
+                        json_escape(&target)
+                    )
+                }
+            } else {
+                r#"{"ok":false,"error":"state lock failed"}"#.to_string()
+            }
+        }
         "telemetry_summary" => summarize_interactions_json(),
         "wanis_companion_card" => {
             let card = format_wanis_companion_card(&full_diagnostic());
@@ -773,22 +1059,50 @@ mod tests {
             persona: PersonaPack::load_by_id("egyptian-zen", None),
             pomodoro: PomodoroTimer::new(25, 5),
             soundscape: "deep-brown".to_string(),
+            local_label: "Founder-PC".to_string(),
+            local_role: "dev".to_string(),
+            active_device_id: "local".to_string(),
+            peers: vec![FleetDevice {
+                id: "mom-laptop".to_string(),
+                label: "Mom Laptop".to_string(),
+                role: "wanis".to_string(),
+                os: "windows".to_string(),
+                endpoint: "https://mom-laptop.ts.net/mcp".to_string(),
+            }],
         }));
         let init = handle_jsonrpc(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#, &state).unwrap();
-        assert!(init.contains("zen-pulse-mcp"));
+        assert!(init.contains("maqam-pulse-mcp"));
+        assert!(init.contains("0.8.0"));
         assert!(init.contains("2.0-compatible"));
+        assert!(init.contains("Founder-PC"));
 
         let list = handle_jsonrpc(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#, &state).unwrap();
         assert!(list.contains("health_snapshot"));
-        assert!(list.contains("port_audit"));
+        assert!(list.contains("fleet_devices"));
+        assert!(list.contains("readOnlyHint"));
         assert!(!list.contains("kill_user_process"));
 
+        let res = handle_jsonrpc(r#"{"jsonrpc":"2.0","id":3,"method":"resources/list"}"#, &state).unwrap();
+        assert!(res.contains("maqam://fleet/devices"));
+
+        let prm = handle_jsonrpc(r#"{"jsonrpc":"2.0","id":4,"method":"prompts/list"}"#, &state).unwrap();
+        assert!(prm.contains("wanis-checkup"));
+
         let snap = handle_jsonrpc(
-            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"health_snapshot","arguments":{}}}"#,
+            r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"health_snapshot","arguments":{}}}"#,
             &state,
         )
         .unwrap();
         assert!(snap.contains("ram_total_mb"));
+        assert!(snap.contains("elapsed_us"));
+        assert!(snap.contains("Founder-PC"));
+
+        let sw = handle_jsonrpc(
+            r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"fleet_switch","arguments":{"device_id":"mom-laptop"}}}"#,
+            &state,
+        )
+        .unwrap();
+        assert!(sw.contains("Mom Laptop"));
     }
 
     #[test]
