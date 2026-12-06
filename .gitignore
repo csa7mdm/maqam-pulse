@@ -1,5 +1,6 @@
 # Build artifacts
 /target/
+/dist/
 **/*.rs.bk
 
 # Orchestrator scratch & local Mizan sandbox config (never commit keys)
