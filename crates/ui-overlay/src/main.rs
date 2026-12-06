@@ -8,18 +8,23 @@
 //! - Clickable rounded pill buttons: `[Focus]`, `[Audio]`, `[Theme]`, `[Pin]`, `[Studio]`, `[?]`.
 //! - First-run Onboarding Guide explaining controls + Claude/Antigravity/ChatGPT MCP setup.
 
-use core_telemetry::{
-    DeviceEvent, DeviceInfo, MultiRateScheduler, PlatformTelemetryProvider, SmoothedTelemetry,
-};
-use device_graph::{
-    net_pulse, top_processes, DeviceEventWatcher, DeviceGraph, WindowsTelemetryProvider,
-};
-use focus_audio::{PomodoroPhase, PomodoroTimer, SoundscapePlayer, SoundscapePreset};
-use persona_engine::{HealthState, PersonaPack, ThemePack};
+#[cfg(windows)]
+use core_telemetry::{DeviceEvent, DeviceInfo, MultiRateScheduler, SmoothedTelemetry};
+use core_telemetry::PlatformTelemetryProvider;
+#[cfg(windows)]
+use device_graph::{net_pulse, top_processes, DeviceEventWatcher, DeviceGraph};
+use device_graph::WindowsTelemetryProvider;
+#[cfg(windows)]
+use focus_audio::{PomodoroPhase, PomodoroTimer, SoundscapePlayer};
+use focus_audio::SoundscapePreset;
+#[cfg(windows)]
+use persona_engine::HealthState;
+use persona_engine::{PersonaPack, ThemePack};
 use std::env;
 use std::fs;
 use std::path::PathBuf;
 
+#[cfg(windows)]
 const EMBED_STUDIO_HTML: &str = include_str!("../../../studio/index.html");
 
 struct CliConfig {

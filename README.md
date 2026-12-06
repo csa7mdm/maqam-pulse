@@ -4,6 +4,10 @@
   <p><strong>A 548 KB pure-Rust desktop companion: calm system health, 58ms local MCP 2.0 diagnostics for AI agents, and Wanis (ونيس) zero-jargon mode for everyone.</strong></p>
 
   <p>
+    <strong>🇬🇧 English</strong> · <a href="README.ar.md">🇪🇬 العربية (Arabic)</a>
+  </p>
+
+  <p>
     <a href="https://github.com/csa7mdm/maqam-pulse/releases/latest"><img src="https://img.shields.io/github/v/release/csa7mdm/maqam-pulse?style=flat-square&color=0ea5e9" alt="Latest Release" /></a>
     <a href="https://github.com/csa7mdm/maqam-pulse/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/csa7mdm/maqam-pulse/ci.yml?style=flat-square" alt="CI Status" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0%20%2B%20Commercial-E5C07B?style=flat-square" alt="License" /></a>
@@ -14,6 +18,16 @@
   <br />
   <img src="assets/maqam-pulse-hero.svg" alt="Maqam Pulse Hero — Developer MCP Mode & Wanis Companion Mode" width="100%" />
 </div>
+
+---
+
+## 🎬 Live Desktop Capture
+
+Real unedited frames captured directly from `zen-pulse.exe` running on Windows 11 (Native DWM Acrylic across `Nile Dusk`, `Siwa Linen`, and `Cairo Sand` Egyptian Arabic themes + live Pomodoro):
+
+<p align="center">
+  <img src="assets/maqam-pulse-demo.gif" alt="Maqam Pulse Live Desktop Demo GIF" width="460" />
+</p>
 
 ---
 
