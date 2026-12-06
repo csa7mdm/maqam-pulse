@@ -9,7 +9,8 @@
 use core_telemetry::PlatformTelemetryProvider;
 use device_graph::{
     clean_temp_safe, format_wanis_companion_card, full_diagnostic, kill_user_process, net_pulse,
-    port_audit, storage_doctor, top_processes, DeviceGraph, WindowsTelemetryProvider,
+    network_doctor, port_audit, storage_doctor, top_processes, DeviceGraph,
+    WindowsTelemetryProvider,
 };
 use focus_audio::{PomodoroPhase, PomodoroTimer};
 use persona_engine::PersonaPack;
@@ -29,6 +30,7 @@ struct McpConfig {
     run_diagnose_cli: bool,
     run_wanis_cli: bool,
     run_preview_trends_cli: bool,
+    run_net_doctor_cli: bool,
     device_name: Option<String>,
     persona_id: String,
     packs_root: Option<PathBuf>,
@@ -64,6 +66,7 @@ fn parse_args() -> McpConfig {
         run_diagnose_cli: false,
         run_wanis_cli: false,
         run_preview_trends_cli: false,
+        run_net_doctor_cli: false,
         device_name: env::var("MAQAM_DEVICE_NAME").ok(),
         persona_id: "egyptian-zen".to_string(),
         packs_root: Some(PathBuf::from("packs")),
@@ -84,6 +87,7 @@ fn parse_args() -> McpConfig {
             "--diagnose" => cfg.run_diagnose_cli = true,
             "--wanis" => cfg.run_wanis_cli = true,
             "--preview-trends" => cfg.run_preview_trends_cli = true,
+            "--net-doctor" => cfg.run_net_doctor_cli = true,
             "--device-name" if i + 1 < args.len() => {
                 i += 1;
                 cfg.device_name = Some(args[i].clone());
@@ -132,6 +136,11 @@ fn main() {
     if cfg.run_preview_trends_cli {
         record_interaction("cli_preview_trends");
         println!("{}", build_glass_box_trends_preview());
+        return;
+    }
+    if cfg.run_net_doctor_cli {
+        record_interaction("cli_net_doctor");
+        println!("{}", format_network_doctor_json());
         return;
     }
 
@@ -253,6 +262,29 @@ fn build_glass_box_trends_preview() -> String {
         },
         issue_buckets.join(","),
         summary
+    )
+}
+
+fn format_network_doctor_json() -> String {
+    let n = network_doctor();
+    format!(
+        r#"{{"router_reachable":{},"router_addr":{},"raw_ip_internet_ok":{},"dns_ok":{},"latency_ms":{},"diagnosis_code":"{}","diagnosis_en":"{}","diagnosis_ar":"{}","simplest_fix_en":"{}","simplest_fix_ar":"{}","rescue_code":"{}"}}"#,
+        n.router_reachable,
+        n.router_addr
+            .as_ref()
+            .map(|a| format!(r#""{}""#, json_escape(a)))
+            .unwrap_or_else(|| "null".to_string()),
+        n.raw_ip_internet_ok,
+        n.dns_ok,
+        n.latency_ms
+            .map(|m| m.to_string())
+            .unwrap_or_else(|| "null".to_string()),
+        json_escape(&n.diagnosis_code),
+        json_escape(&n.diagnosis_en),
+        json_escape(&n.diagnosis_ar),
+        json_escape(&n.simplest_fix_en),
+        json_escape(&n.simplest_fix_ar),
+        json_escape(&n.rescue_code)
     )
 }
 
@@ -412,7 +444,7 @@ fn handle_http_conn(mut stream: TcpStream, expected_token: &str, state: &Arc<Mut
             &mut stream,
             "200 OK",
             &format!(
-                r#"{{"ok":true,"service":"maqam-pulse-mcp","version":"0.8.0","mcp_spec":"2025-06-18","hardened":true,"device":{{"id":"local","label":"{}","role":"{}","os":"{}"}}}}"#,
+                r#"{{"ok":true,"service":"maqam-pulse-mcp","version":"0.9.0","mcp_spec":"2025-06-18","hardened":true,"device":{{"id":"local","label":"{}","role":"{}","os":"{}"}}}}"#,
                 json_escape(&lbl),
                 json_escape(&role),
                 std::env::consts::OS
@@ -468,7 +500,7 @@ fn handle_jsonrpc(raw: &str, state: &Arc<Mutex<ServerState>>) -> Option<String> 
                 .map(|s| (s.local_label.clone(), s.local_role.clone()))
                 .unwrap_or_else(|_| ("My-PC".to_string(), "dev".to_string()));
             format!(
-                r#"{{"protocolVersion":"2025-06-18","capabilities":{{"tools":{{"listChanged":false}},"resources":{{"subscribe":false,"listChanged":false}},"prompts":{{"listChanged":false}}}},"serverInfo":{{"name":"maqam-pulse-mcp","version":"0.8.0"}},"_meta":{{"mcpSpec":"2.0-compatible","cacheScope":"local","ttlMs":5000,"device":{{"id":"local","label":"{}","role":"{}","os":"{}"}}}}}}"#,
+                r#"{{"protocolVersion":"2025-06-18","capabilities":{{"tools":{{"listChanged":false}},"resources":{{"subscribe":false,"listChanged":false}},"prompts":{{"listChanged":false}}}},"serverInfo":{{"name":"maqam-pulse-mcp","version":"0.9.0"}},"_meta":{{"mcpSpec":"2.0-compatible","cacheScope":"local","ttlMs":5000,"device":{{"id":"local","label":"{}","role":"{}","os":"{}"}}}}}}"#,
                 json_escape(&lbl),
                 json_escape(&role),
                 std::env::consts::OS
@@ -681,6 +713,7 @@ fn build_tools_list(allow_actions: bool) -> String {
         r#"{"name":"top_processes","description":"Instant (<8ms) Win32 list of top N memory-consuming processes on this PC.","inputSchema":{"type":"object","properties":{"limit":{"type":"integer","default":8}}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"_meta":{"ttlMs":2000,"cacheScope":"local"}}"#,
         r#"{"name":"port_audit","description":"Instant (<3ms) Win32 TCP listening port table with owning PID and process name (solves port-in-use).","inputSchema":{"type":"object","properties":{"port":{"type":"integer"}}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"_meta":{"ttlMs":2000,"cacheScope":"local"}}"#,
         r#"{"name":"net_pulse","description":"Fast local internet + DNS reachability and latency check (answers: is Wi-Fi down or just a site?).","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":true},"_meta":{"ttlMs":5000,"cacheScope":"local"}}"#,
+        r#"{"name":"network_doctor","description":"Deep pure-Rust Network Doctor: separates Router/Wi-Fi vs ISP vs DNS failures, gives simplest EN/AR fix, and generates an offline MAQAM-RESCUE code even when internet is down.","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":true},"_meta":{"ttlMs":5000,"cacheScope":"local"}}"#,
         r#"{"name":"device_graph","description":"Live connected displays, USB/HID inputs, and storage volumes.","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"_meta":{"ttlMs":10000,"cacheScope":"local"}}"#,
         r#"{"name":"storage_doctor","description":"Drive fill percentages and read-only %TEMP% reclaimable space estimate.","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"_meta":{"ttlMs":30000,"cacheScope":"local"}}"#,
         r#"{"name":"focus_session","description":"Control or inspect Maqam Pulse Pomodoro focus timer (action: status|start|pause|stop, minutes, soundscape).","inputSchema":{"type":"object","properties":{"action":{"type":"string"},"minutes":{"type":"integer"},"soundscape":{"type":"string"}}},"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":false,"openWorldHint":false}}"#,
@@ -699,6 +732,7 @@ fn dispatch_tool(name: &str, raw_req: &str, state: &Arc<Mutex<ServerState>>) -> 
     record_interaction(&format!("mcp_{name}"));
     match name {
         "full_diagnostic" => format_full_diagnostic_json(),
+        "network_doctor" => format_network_doctor_json(),
         "fleet_devices" => format_fleet_devices_json(state),
         "fleet_register" => {
             let id = json_get_string(raw_req, "device_id").unwrap_or_else(|| "local".to_string());
@@ -1072,7 +1106,7 @@ mod tests {
         }));
         let init = handle_jsonrpc(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#, &state).unwrap();
         assert!(init.contains("maqam-pulse-mcp"));
-        assert!(init.contains("0.8.0"));
+        assert!(init.contains("0.9.0"));
         assert!(init.contains("2.0-compatible"));
         assert!(init.contains("Founder-PC"));
 

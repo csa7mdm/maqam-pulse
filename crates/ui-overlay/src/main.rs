@@ -301,6 +301,7 @@ mod win32_overlay {
     const CMD_MCP_SETUP: i32 = 403;
     const CMD_HELP: i32 = 404;
     const CMD_WANIS_CARD: i32 = 405;
+    const CMD_NET_RESCUE: i32 = 406;
     const CMD_EXIT: i32 = 999;
 
     const CF_UNICODETEXT: u32 = 13;
@@ -1473,6 +1474,7 @@ mod win32_overlay {
         sep();
         add(CMD_STUDIO, "Open Theme & Charm Studio");
         add(CMD_WANIS_CARD, "Wanis Companion: Copy Care Card for WhatsApp (ونيس)");
+        add(CMD_NET_RESCUE, "Wanis Network Rescue: Check Wi-Fi / Router / DNS (تشخيص النت)");
         add(CMD_MCP_SETUP, "Connect AI / MCP (Claude, Antigravity, ChatGPT)");
         add(CMD_GUIDE, "Show Quick Guide Inside Card");
         add(CMD_HELP, "Help, Shortcuts & Support");
@@ -1549,6 +1551,17 @@ mod win32_overlay {
                         } else {
                             "تعذر النسخ — جرّب تاني".to_string()
                         };
+                        need_paint = true;
+                    }
+                    CMD_NET_RESCUE => {
+                        record_ui_interaction("ui_net_rescue");
+                        let nd = device_graph::network_doctor();
+                        let msg = format!(
+                            "Maqam Pulse — تشخيص الشبكة (ونيس)\n{}\nالحل الأبسط: {}\n[{}]",
+                            nd.diagnosis_ar, nd.simplest_fix_ar, nd.rescue_code
+                        );
+                        let _ = copy_text_to_clipboard(hwnd, &msg);
+                        s.status_text = format!("{} (تم النسخ)", nd.diagnosis_ar);
                         need_paint = true;
                     }
                     CMD_GUIDE => {

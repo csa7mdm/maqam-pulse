@@ -7,12 +7,12 @@
     "url": "https://github.com/csa7mdm/maqam-pulse",
     "source": "github"
   },
-  "version": "0.8.0",
+  "version": "0.9.0",
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/csa7mdm/maqam-pulse/releases/download/v0.8.0/maqam-pulse-v0.8.0.mcpb",
-      "version": "0.8.0",
+      "identifier": "https://github.com/csa7mdm/maqam-pulse/releases/download/v0.9.0/maqam-pulse-v0.9.0.mcpb",
+      "version": "0.9.0",
       "transport": {
         "type": "stdio"
       }

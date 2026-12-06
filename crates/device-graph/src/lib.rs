@@ -9,8 +9,9 @@ pub mod win32_watcher;
 
 pub use diagnostics::{
     clean_temp_safe, format_wanis_companion_card, full_diagnostic, kill_user_process, net_pulse,
-    port_audit, storage_doctor, top_processes, ActionResult, DiagnosticIssue,
-    FullDiagnosticReport, ListeningPort, NetPulse, ProcessInfo, StorageDoctorReport,
+    network_doctor, port_audit, storage_doctor, top_processes, ActionResult, DiagnosticIssue,
+    FullDiagnosticReport, ListeningPort, NetPulse, NetworkDoctorReport, ProcessInfo,
+    StorageDoctorReport,
 };
 pub use graph::{DeviceGraph, DeviceKind, DeviceNode};
 pub use win32_metrics::WindowsTelemetryProvider;

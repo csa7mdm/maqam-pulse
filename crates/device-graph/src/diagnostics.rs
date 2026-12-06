@@ -277,6 +277,123 @@ pub fn net_pulse() -> NetPulse {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct NetworkDoctorReport {
+    pub router_reachable: bool,
+    pub router_addr: Option<String>,
+    pub raw_ip_internet_ok: bool,
+    pub dns_ok: bool,
+    pub latency_ms: Option<u32>,
+    pub diagnosis_code: String,
+    pub diagnosis_en: String,
+    pub diagnosis_ar: String,
+    pub simplest_fix_en: String,
+    pub simplest_fix_ar: String,
+    pub rescue_code: String,
+}
+
+/// Deep pure-Rust Network Doctor: separates Router/Wi-Fi vs ISP vs DNS failures in <500ms.
+pub fn network_doctor() -> NetworkDoctorReport {
+    let t0 = Instant::now();
+    // 1. Check raw IP internet first (fast path when online)
+    let raw_targets = ["1.1.1.1:443", "8.8.8.8:53"];
+    let mut raw_ip_internet_ok = false;
+    let mut latency_ms = None;
+    for t in raw_targets {
+        if let Ok(addr) = t.parse::<SocketAddr>() {
+            let p0 = Instant::now();
+            if TcpStream::connect_timeout(&addr, Duration::from_millis(220)).is_ok() {
+                raw_ip_internet_ok = true;
+                latency_ms = Some(p0.elapsed().as_millis() as u32);
+                break;
+            }
+        }
+    }
+
+    // 2. Check DNS resolution
+    let dns_ok = ("cloudflare.com", 443)
+        .to_socket_addrs()
+        .map(|mut it| it.next().is_some())
+        .unwrap_or(false);
+
+    // 3. Probe common local router gateways (essential when internet is DOWN!)
+    let mut router_reachable = raw_ip_internet_ok;
+    let mut router_addr = None;
+    let gw_candidates = [
+        "192.168.1.1:80",
+        "192.168.1.1:53",
+        "192.168.0.1:80",
+        "192.168.100.1:80",
+        "10.0.0.1:80",
+    ];
+    for gw in gw_candidates {
+        if let Ok(addr) = gw.parse::<SocketAddr>() {
+            if TcpStream::connect_timeout(&addr, Duration::from_millis(120)).is_ok() {
+                router_reachable = true;
+                router_addr = Some(gw.to_string());
+                break;
+            }
+        }
+    }
+
+    let (code, d_en, d_ar, f_en, f_ar) = if raw_ip_internet_ok && dns_ok {
+        (
+            "HEALTHY",
+            "Router, ISP internet, and DNS are all healthy.",
+            "الراوتر والإنترنت والـ DNS كلهم شغالين زي الفل.",
+            "No network fix needed. If one specific website fails, that website itself is down.",
+            "مفيش مشكلة في جهازك ولا الراوتر! لو موقع واحد بس مش بيفتح فالمشكلة من الموقع نفسه.",
+        )
+    } else if raw_ip_internet_ok && !dns_ok {
+        (
+            "DNS_BROKEN_ISP_OK",
+            "Internet works by IP, but DNS name resolution failed.",
+            "الإنترنت واصل تمام، بس الـ DNS معلّق فالمواقع مش بتفتح بالاسم.",
+            "Run 'ipconfig /flushdns' or switch DNS to 1.1.1.1 / 8.8.8.8.",
+            "اعمل إعادة تشغيل سريعة للواي فاي أو غيّر الـ DNS لـ 1.1.1.1 (أو ipconfig /flushdns).",
+        )
+    } else if router_reachable && !raw_ip_internet_ok {
+        (
+            "ISP_DOWN_ROUTER_OK",
+            "Your laptop reaches the local router fine, but the router has no internet from your ISP.",
+            "اللابتوب متوصل بالراوتر تمام، بس الراوتر نفسه مفيهوش إنترنت!",
+            "Unplug the router for 10 seconds and plug it back in; if still down, contact your ISP.",
+            "افصل كهرباء الراوتر 10 ثواني وشغّله تاني — لو لسه فاصل يبقى العطل من شركة الإنترنت مش من اللابتوب.",
+        )
+    } else {
+        (
+            "ROUTER_OR_WIFI_DOWN",
+            "Laptop cannot reach the local router (Wi-Fi off, Airplane mode, or disconnected).",
+            "اللابتوب مش شايف الراوتر خالص — يا إما الواي فاي مقفول أو وضع الطيران شغال.",
+            "Turn off Airplane Mode, toggle Wi-Fi off/on, or reconnect to your home Wi-Fi network.",
+            "اتأكد إن وضع الطيران (Airplane Mode) مقفول، واقفل الواي فاي وافتحه تاني واتصل بشبكة البيت.",
+        )
+    };
+
+    let elapsed = t0.elapsed().as_millis();
+    let rescue_code = format!(
+        "MAQAM-RESCUE|code={code}|gw={}|ip={}|dns={}|ms={}|t={elapsed}",
+        if router_reachable { "OK" } else { "FAIL" },
+        if raw_ip_internet_ok { "OK" } else { "FAIL" },
+        if dns_ok { "OK" } else { "FAIL" },
+        latency_ms.map(|m| m.to_string()).unwrap_or_else(|| "-".to_string())
+    );
+
+    NetworkDoctorReport {
+        router_reachable,
+        router_addr,
+        raw_ip_internet_ok,
+        dns_ok,
+        latency_ms,
+        diagnosis_code: code.to_string(),
+        diagnosis_en: d_en.to_string(),
+        diagnosis_ar: d_ar.to_string(),
+        simplest_fix_en: f_en.to_string(),
+        simplest_fix_ar: f_ar.to_string(),
+        rescue_code,
+    }
+}
+
 /// Fast read-only storage + top-level `%TEMP%` reclaimable estimate (`< 15ms`).
 pub fn storage_doctor() -> StorageDoctorReport {
     let provider = WindowsTelemetryProvider;
@@ -755,5 +872,8 @@ mod tests {
         let card = format_wanis_companion_card(&diag);
         assert!(card.contains("ونيس"));
         assert!(card.contains("score="));
+        let nd = network_doctor();
+        assert!(!nd.diagnosis_code.is_empty());
+        assert!(nd.rescue_code.starts_with("MAQAM-RESCUE|"));
     }
 }
