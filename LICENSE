@@ -1,0 +1,29 @@
+Zen Pulse
+Copyright (C) 2026 Mizan
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+---
+
+## Dual Licensing
+
+Zen Pulse is dual-licensed under:
+
+1. **AGPL-3.0-or-later** (this file) — for open-source / copyleft use, and
+2. **Commercial License** — see `COMMERCIAL.md` for proprietary / enterprise
+   embedding terms that waive the AGPL copyleft obligations.
+
+You may choose either license. If you wish to embed Zen Pulse in a
+proprietary product without releasing your source code, obtain a commercial
+license as described in `COMMERCIAL.md`.

@@ -1,0 +1,13 @@
+[package]
+name = "bench-harness"
+version = "0.1.0"
+edition.workspace = true
+description = "Zen Pulse Stage 1B: real event-driven bench harness measuring its own process telemetry via native Win32 FFI"
+
+[[bin]]
+name = "bench-harness"
+path = "src/main.rs"
+
+# Zero heavy external crates: depends ONLY on core-telemetry (pure std).
+[dependencies]
+core-telemetry = { path = "../core-telemetry" }

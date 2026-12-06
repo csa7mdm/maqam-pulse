@@ -1,0 +1,7 @@
+# Build artifacts
+/target/
+**/*.rs.bk
+
+# Orchestrator scratch & local Mizan sandbox config (never commit keys)
+/_scratch/
+/opencode.json

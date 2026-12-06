@@ -1,0 +1,9 @@
+[package]
+name = "core-telemetry"
+version = "0.1.0"
+edition.workspace = true
+description = "Zen Pulse core telemetry: metrics types, provider trait, EMA smoothing, multi-rate scheduler"
+license = "MIT"
+
+# Zero external dependencies: pure std.
+[dependencies]
