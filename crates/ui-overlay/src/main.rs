@@ -603,6 +603,29 @@ mod win32_overlay {
         }
     }
 
+    /// Privacy-first local-only zero-PII UI interaction counter (same file read by `telemetry_summary`).
+    fn record_ui_interaction(event: &str) {
+        let p = first_run_marker_path()
+            .parent()
+            .map(|d| d.join("interactions.jsonl"))
+            .unwrap_or_else(|| env::temp_dir().join("interactions.jsonl"));
+        if let Some(dir) = p.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(p) {
+            use std::io::Write;
+            let safe: String = event
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ':'))
+                .collect();
+            let _ = writeln!(f, r#"{{"ts":{ts},"event":"{safe}"}}"#);
+        }
+    }
+
     /// Always resolves a guaranteed space-free local `studio.html` (embedded fallback works
     /// even if `zen-pulse.exe` is copied alone to Desktop/USB!).
     pub(crate) fn ensure_studio_html() -> PathBuf {
@@ -635,6 +658,7 @@ mod win32_overlay {
         log_line(&format!(
             "open_studio_native(section='{section}', path='{target_str}') -> rc={rc}"
         ));
+        record_ui_interaction(&format!("ui_studio:{section}"));
     }
 
     unsafe fn load_app_icon() -> HICON {
@@ -748,6 +772,7 @@ mod win32_overlay {
         }
 
         fn toggle_pomodoro(&mut self) {
+            record_ui_interaction("ui_focus");
             let now = Instant::now();
             self.pomodoro.toggle(now);
             if self.pomodoro.phase == PomodoroPhase::Focus {
@@ -761,6 +786,7 @@ mod win32_overlay {
         }
 
         fn toggle_audio(&mut self) {
+            record_ui_interaction("ui_sound");
             self.audio_enabled = !self.audio_enabled;
             if self.audio_enabled {
                 self.player.start(self.soundscape.clone(), 0.14);
@@ -770,10 +796,12 @@ mod win32_overlay {
         }
 
         fn set_theme(&mut self, id: &str) {
+            record_ui_interaction(&format!("ui_theme:{id}"));
             self.theme = ThemePack::load_by_id(id, Some(std::path::Path::new("packs")));
         }
 
         fn set_persona(&mut self, id: &str) {
+            record_ui_interaction(&format!("ui_lang:{id}"));
             self.persona = PersonaPack::load_by_id(id, Some(std::path::Path::new("packs")));
         }
 
@@ -1586,6 +1614,7 @@ mod win32_overlay {
                                 changed = true;
                             } else if x < 298 {
                                 s.pinned_expanded = !s.pinned_expanded;
+                                record_ui_interaction("ui_pin");
                                 changed = true;
                             } else {
                                 if s.show_onboarding {

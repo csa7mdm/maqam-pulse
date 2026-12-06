@@ -8,8 +8,8 @@
 
 use core_telemetry::PlatformTelemetryProvider;
 use device_graph::{
-    clean_temp_safe, kill_user_process, net_pulse, port_audit, storage_doctor, top_processes,
-    DeviceGraph, WindowsTelemetryProvider,
+    clean_temp_safe, full_diagnostic, kill_user_process, net_pulse, port_audit, storage_doctor,
+    top_processes, DeviceGraph, WindowsTelemetryProvider,
 };
 use focus_audio::{PomodoroPhase, PomodoroTimer};
 use persona_engine::PersonaPack;
@@ -26,6 +26,7 @@ struct McpConfig {
     bearer_token: Option<String>,
     unsafe_bind_all: bool,
     allow_actions: bool,
+    run_diagnose_cli: bool,
     persona_id: String,
     packs_root: Option<PathBuf>,
 }
@@ -44,6 +45,7 @@ fn parse_args() -> McpConfig {
         bearer_token: env::var("ZEN_MCP_TOKEN").ok(),
         unsafe_bind_all: false,
         allow_actions: false,
+        run_diagnose_cli: false,
         persona_id: "egyptian-zen".to_string(),
         packs_root: Some(PathBuf::from("packs")),
     };
@@ -60,6 +62,7 @@ fn parse_args() -> McpConfig {
             }
             "--unsafe-bind-all" => cfg.unsafe_bind_all = true,
             "--allow-actions" => cfg.allow_actions = true,
+            "--diagnose" => cfg.run_diagnose_cli = true,
             "--persona" if i + 1 < args.len() => {
                 i += 1;
                 cfg.persona_id = args[i].clone();
@@ -80,6 +83,12 @@ fn main() {
         pomodoro: PomodoroTimer::new(25, 5),
         soundscape: "deep-brown".to_string(),
     }));
+
+    if cfg.run_diagnose_cli {
+        record_interaction("cli_diagnose");
+        println!("{}", format_full_diagnostic_json());
+        return;
+    }
 
     if let Some(addr) = cfg.http_addr {
         if !cfg.unsafe_bind_all && !is_loopback_addr(&addr) {
@@ -117,6 +126,108 @@ fn is_allowed_host_header(host: &str) -> bool {
     let h = host.trim().to_ascii_lowercase();
     let bare = h.rsplit_once(':').map(|(a, _)| a).unwrap_or(&h);
     matches!(bare, "127.0.0.1" | "localhost" | "[::1]")
+}
+
+fn interactions_log_path() -> PathBuf {
+    let base = env::var("LOCALAPPDATA")
+        .or_else(|_| env::var("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| env::temp_dir());
+    let dir = base.join("zen-pulse");
+    let _ = fs::create_dir_all(&dir);
+    dir.join("interactions.jsonl")
+}
+
+/// Privacy-first local-only zero-PII interaction counter (no hostnames, no file paths, no network).
+fn record_interaction(event: &str) {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut f) = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(interactions_log_path())
+    {
+        let _ = writeln!(f, r#"{{"ts":{},"event":"{}"}}"#, ts, json_escape(event));
+    }
+}
+
+fn summarize_interactions_json() -> String {
+    let path = interactions_log_path();
+    let content = fs::read_to_string(&path).unwrap_or_default();
+    let mut counts: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
+    let mut total = 0u64;
+    for line in content.lines() {
+        if let Some(ev) = json_get_string(line, "event") {
+            *counts.entry(ev).or_insert(0) += 1;
+            total += 1;
+        }
+    }
+    let pairs: Vec<String> = counts
+        .iter()
+        .map(|(k, v)| format!(r#""{}":{}"#, json_escape(k), v))
+        .collect();
+    format!(
+        r#"{{"local_only":true,"pii_collected":false,"total_events":{},"by_event":{{{}}}}}"#,
+        total,
+        pairs.join(",")
+    )
+}
+
+fn format_full_diagnostic_json() -> String {
+    let d = full_diagnostic();
+    let procs: Vec<String> = d
+        .top_processes
+        .iter()
+        .map(|p| {
+            format!(
+                r#"{{"pid":{},"name":"{}","rss_mb":{:.1}}}"#,
+                p.pid,
+                json_escape(&p.name),
+                p.rss_mb
+            )
+        })
+        .collect();
+    let issues: Vec<String> = d
+        .issues
+        .iter()
+        .map(|i| {
+            format!(
+                r#"{{"code":"{}","severity":"{}","summary":"{}","recommended_tool":{},"recommended_args":{}}}"#,
+                json_escape(&i.code),
+                json_escape(&i.severity),
+                json_escape(&i.summary),
+                i.recommended_tool
+                    .as_ref()
+                    .map(|t| format!(r#""{}""#, json_escape(t)))
+                    .unwrap_or_else(|| "null".to_string()),
+                i.recommended_args
+                    .as_ref()
+                    .map(|a| format!(r#""{}""#, json_escape(a)))
+                    .unwrap_or_else(|| "null".to_string())
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"health_score":{},"elapsed_ms":{},"cpu_percent":{:.1},"ram_used_mb":{:.1},"ram_total_mb":{:.1},"ram_percent":{:.1},"listening_ports":{},"net_ok":{},"net_latency_ms":{},"temp_reclaimable_mb":{:.2},"top_processes":[{}],"issues_count":{},"issues":[{}]}}"#,
+        d.health_score,
+        d.elapsed_ms,
+        d.cpu_percent,
+        d.ram_used_mb,
+        d.ram_total_mb,
+        d.ram_percent,
+        d.listening_ports_count,
+        d.net.internet_ok,
+        d.net
+            .latency_ms
+            .map(|l| l.to_string())
+            .unwrap_or_else(|| "null".to_string()),
+        d.storage.temp_reclaimable_mb,
+        procs.join(","),
+        d.issues.len(),
+        issues.join(",")
+    )
 }
 
 fn append_audit_log(tool: &str, ok: bool, dry_run: bool, msg: &str) {
@@ -258,7 +369,7 @@ fn handle_jsonrpc(raw: &str, state: &Arc<Mutex<ServerState>>) -> Option<String> 
 
     let result = match method.as_str() {
         "initialize" | "server/discover" => {
-            r#"{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"zen-pulse-mcp","version":"0.2.0"},"_meta":{"mcpSpec":"2.0-compatible","cacheScope":"local","ttlMs":5000}}"#.to_string()
+            r#"{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"zen-pulse-mcp","version":"0.6.0"},"_meta":{"mcpSpec":"2.0-compatible","cacheScope":"local","ttlMs":5000}}"#.to_string()
         }
         "ping" => "{}".to_string(),
         "tools/list" => {
@@ -290,6 +401,7 @@ fn handle_jsonrpc(raw: &str, state: &Arc<Mutex<ServerState>>) -> Option<String> 
 
 fn build_tools_list(allow_actions: bool) -> String {
     let mut tools = vec![
+        r#"{"name":"full_diagnostic","description":"RECOMMENDED FIRST CALL: 1-call (<40ms) pure-Rust full PC diagnostic pipeline. Returns 0-100 health_score, top RAM consumers, port count, net latency, storage health, ranked issues, and an exact 2-phase Plan-Then-Approve remediation plan (100% read-only).","inputSchema":{"type":"object","properties":{}},"_meta":{"ttlMs":2000,"cacheScope":"local"}}"#,
         r#"{"name":"health_snapshot","description":"Instant (<5ms) local PC health snapshot: CPU%, RAM MB, battery/AC, drives, and Zen persona status.","inputSchema":{"type":"object","properties":{}},"_meta":{"ttlMs":1500,"cacheScope":"local"}}"#,
         r#"{"name":"top_processes","description":"Instant (<8ms) Win32 list of top N memory-consuming processes on this PC.","inputSchema":{"type":"object","properties":{"limit":{"type":"integer","default":8}}},"_meta":{"ttlMs":2000,"cacheScope":"local"}}"#,
         r#"{"name":"port_audit","description":"Instant (<3ms) Win32 TCP listening port table with owning PID and process name (solves port-in-use).","inputSchema":{"type":"object","properties":{"port":{"type":"integer"}}},"_meta":{"ttlMs":2000,"cacheScope":"local"}}"#,
@@ -297,6 +409,7 @@ fn build_tools_list(allow_actions: bool) -> String {
         r#"{"name":"device_graph","description":"Live connected displays, USB/HID inputs, and storage volumes.","inputSchema":{"type":"object","properties":{}},"_meta":{"ttlMs":10000,"cacheScope":"local"}}"#,
         r#"{"name":"storage_doctor","description":"Drive fill percentages and read-only %TEMP% reclaimable space estimate.","inputSchema":{"type":"object","properties":{}},"_meta":{"ttlMs":30000,"cacheScope":"local"}}"#,
         r#"{"name":"focus_session","description":"Control or inspect Zen Pulse Pomodoro focus timer (action: status|start|pause|stop, minutes, soundscape).","inputSchema":{"type":"object","properties":{"action":{"type":"string"},"minutes":{"type":"integer"},"soundscape":{"type":"string"}}}}"#,
+        r#"{"name":"telemetry_summary","description":"Inspect your own 100% local, zero-PII Zen Pulse feature interaction counts (interactions.jsonl).","inputSchema":{"type":"object","properties":{}}}"#,
     ];
     if allow_actions {
         tools.push(r#"{"name":"kill_user_process","description":"Guarded user-process termination (refuses protected Windows system processes; requires pid + confirm_name; defaults to dry_run=true).","inputSchema":{"type":"object","properties":{"pid":{"type":"integer"},"confirm_name":{"type":"string"},"dry_run":{"type":"boolean","default":true}},"required":["pid","confirm_name"]}}"#);
@@ -306,7 +419,10 @@ fn build_tools_list(allow_actions: bool) -> String {
 }
 
 fn dispatch_tool(name: &str, raw_req: &str, state: &Arc<Mutex<ServerState>>) -> String {
+    record_interaction(&format!("mcp_{name}"));
     match name {
+        "full_diagnostic" => format_full_diagnostic_json(),
+        "telemetry_summary" => summarize_interactions_json(),
         "health_snapshot" => {
             let p = WindowsTelemetryProvider;
             let fast = p.sample_fast();
