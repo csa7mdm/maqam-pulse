@@ -180,6 +180,9 @@ fn is_allowed_host_header(host: &str) -> bool {
     let h = host.trim().to_ascii_lowercase();
     let bare = h.rsplit_once(':').map(|(a, _)| a).unwrap_or(&h);
     matches!(bare, "127.0.0.1" | "localhost" | "[::1]")
+        || bare.ends_with(".ts.net")
+        || bare.ends_with(".lhr.life")
+        || bare.ends_with(".trycloudflare.com")
 }
 
 fn interactions_log_path() -> PathBuf {
@@ -435,7 +438,7 @@ fn handle_http_conn(mut stream: TcpStream, expected_token: &str, state: &Arc<Mut
         }
     }
 
-    if method == "GET" && path == "/health" {
+    if method == "GET" && (path == "/" || path == "/health") {
         let (lbl, role) = state
             .lock()
             .map(|s| (s.local_label.clone(), s.local_role.clone()))
@@ -444,7 +447,7 @@ fn handle_http_conn(mut stream: TcpStream, expected_token: &str, state: &Arc<Mut
             &mut stream,
             "200 OK",
             &format!(
-                r#"{{"ok":true,"service":"maqam-pulse-mcp","version":"0.9.0","mcp_spec":"2025-06-18","hardened":true,"device":{{"id":"local","label":"{}","role":"{}","os":"{}"}}}}"#,
+                r#"{{"ok":true,"service":"maqam-pulse-mcp","version":"0.9.0","mcp_endpoint":"/mcp","mcp_spec":"2025-06-18","hardened":true,"device":{{"id":"local","label":"{}","role":"{}","os":"{}"}}}}"#,
                 json_escape(&lbl),
                 json_escape(&role),
                 std::env::consts::OS
