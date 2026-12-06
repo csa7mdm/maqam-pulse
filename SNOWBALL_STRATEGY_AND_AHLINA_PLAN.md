@@ -1,6 +1,6 @@
-# Zen Pulse by Maqam (مقام) — Transparent Telemetry, Family Care Mode ("أهالينا") & Snowball Growth Blueprint
+# Maqam Pulse (مقام بلس) — Transparent Telemetry, Wanis Companion Mode ("ونيس") & Snowball Growth Blueprint
 
-> **Mission:** Maqam's first open-source contribution to the world — a `<500 KB`, zero-bloat desktop health & focus instrument that serves **both** elite developers (MCP 2.0 + Pure Rust) **and** our parents & grandparents (**Ahlina / Family Care Mode — وضع أهالينا**), feeding itself organically through transparent community intelligence and a cross-linked Maqam ↔ GitHub ↔ Social snowball engine.
+> **Mission:** Maqam's first open-source contribution to the world — a `<550 KB`, zero-bloat desktop health & focus instrument that serves **both** elite developers (MCP 2.0 + Pure Rust) **and** every non-technical person — parents, grandparents, neighbors, and friends — via **Wanis Companion Mode (`وضع الونيس`)**, inspired by Tamagotchi/Finch gentle digital companionship.
 
 ---
 
@@ -82,8 +82,8 @@ In chaotic/nonlinear growth systems, **small changes in coupling constants cross
 ---
 
 ## 4. Naming & Maqam Identity Recommendation
-- **Recommended Brand:** **`Zen Pulse`** with clear studio signature **`by Maqam (مقام)`** — globally memorable on GitHub/HN/Product Hunt, while every README, Studio footer, Share Card, and Release page builds **Maqam's** reputation as an Egyptian-rooted craft studio building human-first open-source tools.
-- **Recommended Family Feature Name:** **`Ahlina Mode` / `وضع أهالينا`** (warm, unmistakably authentic in Arabic, immediately understood globally as "Family Care Mode").
+- **Official Default Brand:** **`Maqam Pulse`** (`csa7mdm/maqam-pulse`) — `0` GitHub collisions, globally memorable on GitHub/HN/Product Hunt, while every README, Studio footer, Share Card, and Release page builds **Maqam's** reputation directly.
+- **Egyptian Lingo & Companion Mode Name:** **`ونيس` (`Wanis Companion Mode`)** — classy, warm, universally understood Egyptian lingo that applies Tamagotchi/Finch emotional-bond design (gentle mood, growing calm streak together, zero patronizing labels, works for grandma, neighbor, or anyone with 0% tech background).
 
 ---
 

@@ -1,36 +1,37 @@
 <div align="center">
-  <img src="assets/zen-pulse-icon.svg" width="88" height="88" alt="Zen Pulse by Maqam" />
-  <h1>Zen Pulse <small>by Maqam (مقام)</small></h1>
-  <p><strong>Ultra-lightweight, zero-bloat, pure-Rust desktop calm instrument — System Health, 0 Hz Device Graph, Pomodoro Focus DSP, and Sub-10ms Local MCP Server.</strong></p>
+  <img src="assets/zen-pulse-icon.svg" width="88" height="88" alt="Maqam Pulse" />
+  <h1>Maqam Pulse <small>(مقام بلس · ونيس)</small></h1>
+  <p><strong>Ultra-lightweight, zero-bloat, pure-Rust desktop companion — System Health, 1-Call &lt;60ms MCP 2.0 Diagnostics, Pomodoro Focus DSP, and Wanis (ونيس) Friendly Mode for everyone.</strong></p>
   <p>
-    <code>~490 KB Binary</code> · <code>0.00% Idle CPU</code> · <code>5.8 MB RAM</code> · <code>Zero Electron</code> · <code>Zero External Crates</code>
+    <code>~548 KB GUI</code> · <code>~395 KB MCP</code> · <code>0.00% Idle CPU</code> · <code>5.8 MB RAM</code> · <code>Zero Electron</code> · <code>Zero External Crates</code>
   </p>
 </div>
 
 ---
 
-## Why Zen Pulse?
+## Why Maqam Pulse?
 
-Most desktop monitors either eat **250+ MB of RAM** (Electron) or scream at you with jarring alerts that break your flow state (costing **23+ minutes** per interruption).
+Most desktop monitors either eat **250+ MB of RAM** (Electron) or scream at you with jarring alerts and cryptic tech jargon.
 
-**Zen Pulse** is built as a **100-year desktop companion**:
-- **Peripheral Calm Capsule:** Floats quietly anywhere on your screen with a live **Nile Pulse Sparkline** and **EMA-smoothed** metrics (`75%` fewer redraws).
-- **Zero-Polling OS Architecture:** Multi-rate Nyquist sampling (`1.5s` CPU/RAM, `4s` battery/thermals, `120s` storage) + **`0 Hz` Win32 kernel hooks** (`WM_DEVICECHANGE` / `WM_DISPLAYCHANGE`).
+**Maqam Pulse** is built for **two worlds at once** — elite developers AND zero-technical everyday people (parents, grandparents, neighbors, friends):
+- **Peripheral Calm Capsule (Win11 Native DWM Acrylic):** Floats quietly anywhere on your screen with a live **Nile Pulse Sparkline** and **EMA-smoothed** metrics (`75%` fewer redraws).
+- **Wanis Companion Mode (`ونيس`):** Inspired by Tamagotchi/Finch gentle digital companionship — zero scary jargon, warm mood feedback, and a **1-click WhatsApp Care Card** (`--wanis` or Right-Click -> *Wanis Companion*) so nobody ever has to take a blurry phone photo of an error screen again.
+- **1-Call Pure-Rust Full Diagnostic & MCP 2.0 (`zen-pulse-mcp.exe`):** Run `zen-pulse-mcp --diagnose` or connect via `scripts\connect-mcp.ps1` to **Claude Desktop/Code, Antigravity, Cursor, OpenCode (`stdio`)**, and **ChatGPT Apps (`--http` fail-closed Bearer)**. Returns a `0–100` health score + 2-Phase Plan-Then-Approve remediation (`dry_run: true` by default).
+- **Glass-Box Privacy Pledge:** 100% local-only by default (`0` outbound packets). Inspect the exact ~200-byte zero-PII JSON anytime via `zen-pulse-mcp --preview-trends`.
 - **Focus & Procedural Soundscapes:** Built-in 25m Pomodoro (`Ctrl+Alt+P`) + pure-Rust procedural **Brown/Pink Noise & 10/14/40 Hz Binaural Beats** (`0%` CPU when off).
-- **Sub-10ms Local AI Plug (`zen-pulse-mcp.exe`):** Plugs directly into **Claude Desktop/Code, Antigravity, Cursor, OpenCode (`stdio`)**, and **ChatGPT Apps (`--http` Bearer)** so your AI can answer *"What's eating my RAM?"*, *"Who's blocking port 3000?"*, or *"Is Wi-Fi down?"* in milliseconds.
-- **Modular Soul & Theme Studio (`studio/index.html`):** Ships with **4 WCAG AAA W3C Design Token themes** (`Nile Dusk`, `Siwa Linen`, `Washi Dark`, `Cairo Sand`) + **3 Personas** (`Egyptian Zen — عربي مصري`, `Kyoto Calm`, `Pure Data`) + an interactive browser Studio to design & export your own 15-line `.toml` packs!
+- **Modular Theme & Charm Studio (`studio/index.html`):** Ships with **4 WCAG AAA W3C Design Token themes** (`Nile Dusk`, `Siwa Linen`, `Washi Dark`, `Cairo Sand`) + **3 Personas** (`Egyptian Zen — عربي مصري`, `Kyoto Calm`, `Pure Data`) + an interactive browser Studio to design & export your own 15-line `.toml` packs!
 
 ---
 
 ## Quick Start (Windows x64)
 
 ### Option A — 1-Click Installer (Recommended)
-1. Download `zen-pulse-v0.4.0-windows-x64-installer.zip` from Releases.
+1. Download `zen-pulse-v0.7.0-windows-x64-installer.zip` from [Releases](https://github.com/csa7mdm/maqam-pulse/releases).
 2. Extract and double-click **`INSTALL.cmd`** (no Admin/UAC prompt required).
-3. Installs to `%LOCALAPPDATA%\ZenPulse`, adds **Start Menu** & **Desktop** shortcuts, adds `zen-pulse-mcp` to `PATH`, and launches **Zen Pulse** + **Studio**!
+3. Installs cleanly, adds **Start Menu** & **Desktop** shortcuts, adds `zen-pulse-mcp` to `PATH`, and launches **Maqam Pulse** + **Studio**!
 
 ### Option B — Portable Edition (USB / Zero Install)
-1. Download `zen-pulse-v0.4.0-windows-x64-portable.zip`, extract anywhere, and double-click **`zen-pulse.exe`**.
+1. Download `zen-pulse-v0.7.0-windows-x64-portable.zip`, extract anywhere, and double-click **`zen-pulse.exe`**.
 
 ### Option C — Build from Source (3 seconds, zero external crates!)
 ```powershell

@@ -8,8 +8,8 @@
 
 use core_telemetry::PlatformTelemetryProvider;
 use device_graph::{
-    clean_temp_safe, format_ahlina_whatsapp_summary, full_diagnostic, kill_user_process,
-    net_pulse, port_audit, storage_doctor, top_processes, DeviceGraph, WindowsTelemetryProvider,
+    clean_temp_safe, format_wanis_companion_card, full_diagnostic, kill_user_process, net_pulse,
+    port_audit, storage_doctor, top_processes, DeviceGraph, WindowsTelemetryProvider,
 };
 use focus_audio::{PomodoroPhase, PomodoroTimer};
 use persona_engine::PersonaPack;
@@ -27,7 +27,7 @@ struct McpConfig {
     unsafe_bind_all: bool,
     allow_actions: bool,
     run_diagnose_cli: bool,
-    run_ahlina_cli: bool,
+    run_wanis_cli: bool,
     run_preview_trends_cli: bool,
     persona_id: String,
     packs_root: Option<PathBuf>,
@@ -48,7 +48,7 @@ fn parse_args() -> McpConfig {
         unsafe_bind_all: false,
         allow_actions: false,
         run_diagnose_cli: false,
-        run_ahlina_cli: false,
+        run_wanis_cli: false,
         run_preview_trends_cli: false,
         persona_id: "egyptian-zen".to_string(),
         packs_root: Some(PathBuf::from("packs")),
@@ -67,7 +67,7 @@ fn parse_args() -> McpConfig {
             "--unsafe-bind-all" => cfg.unsafe_bind_all = true,
             "--allow-actions" => cfg.allow_actions = true,
             "--diagnose" => cfg.run_diagnose_cli = true,
-            "--ahlina" => cfg.run_ahlina_cli = true,
+            "--wanis" => cfg.run_wanis_cli = true,
             "--preview-trends" => cfg.run_preview_trends_cli = true,
             "--persona" if i + 1 < args.len() => {
                 i += 1;
@@ -95,9 +95,9 @@ fn main() {
         println!("{}", format_full_diagnostic_json());
         return;
     }
-    if cfg.run_ahlina_cli {
-        record_interaction("cli_ahlina");
-        println!("{}", format_ahlina_whatsapp_summary(&full_diagnostic()));
+    if cfg.run_wanis_cli {
+        record_interaction("cli_wanis");
+        println!("{}", format_wanis_companion_card(&full_diagnostic()));
         return;
     }
     if cfg.run_preview_trends_cli {
@@ -462,7 +462,7 @@ fn build_tools_list(allow_actions: bool) -> String {
         r#"{"name":"storage_doctor","description":"Drive fill percentages and read-only %TEMP% reclaimable space estimate.","inputSchema":{"type":"object","properties":{}},"_meta":{"ttlMs":30000,"cacheScope":"local"}}"#,
         r#"{"name":"focus_session","description":"Control or inspect Zen Pulse Pomodoro focus timer (action: status|start|pause|stop, minutes, soundscape).","inputSchema":{"type":"object","properties":{"action":{"type":"string"},"minutes":{"type":"integer"},"soundscape":{"type":"string"}}}}"#,
         r#"{"name":"telemetry_summary","description":"Inspect your own 100% local, zero-PII feature interaction counts (interactions.jsonl).","inputSchema":{"type":"object","properties":{}}}"#,
-        r#"{"name":"ahlina_care_card","description":"Generate a plain-Arabic/English Family Care (وضع أهالينا) WhatsApp summary card for parents and grandparents with zero tech jargon.","inputSchema":{"type":"object","properties":{}}}"#,
+        r#"{"name":"wanis_companion_card","description":"Generate a friendly Tamagotchi-style Companion (ونيس / Wanis Mode) WhatsApp care card with zero tech jargon for non-technical users, parents, grandparents, or neighbors.","inputSchema":{"type":"object","properties":{}}}"#,
         r#"{"name":"trends_preview","description":"Glass-Box Telemetry Preview: inspect the exact allowlisted, zero-PII JSON payload before ever opting into Maqam Public Trends (sends nothing).","inputSchema":{"type":"object","properties":{}}}"#,
     ];
     if allow_actions {
@@ -477,9 +477,9 @@ fn dispatch_tool(name: &str, raw_req: &str, state: &Arc<Mutex<ServerState>>) -> 
     match name {
         "full_diagnostic" => format_full_diagnostic_json(),
         "telemetry_summary" => summarize_interactions_json(),
-        "ahlina_care_card" => {
-            let card = format_ahlina_whatsapp_summary(&full_diagnostic());
-            format!(r#"{{"mode":"ahlina","whatsapp_card":"{}"}}"#, json_escape(&card))
+        "wanis_companion_card" => {
+            let card = format_wanis_companion_card(&full_diagnostic());
+            format!(r#"{{"mode":"wanis","whatsapp_card":"{}"}}"#, json_escape(&card))
         }
         "trends_preview" => build_glass_box_trends_preview(),
         "health_snapshot" => {

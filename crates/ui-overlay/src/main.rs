@@ -295,7 +295,7 @@ mod win32_overlay {
     const CMD_GUIDE: i32 = 402;
     const CMD_MCP_SETUP: i32 = 403;
     const CMD_HELP: i32 = 404;
-    const CMD_AHLINA_CARD: i32 = 405;
+    const CMD_WANIS_CARD: i32 = 405;
     const CMD_EXIT: i32 = 999;
 
     const CF_UNICODETEXT: u32 = 13;
@@ -1467,7 +1467,7 @@ mod win32_overlay {
         add(CMD_PERSONA_DATA, "Language: Numbers Only (Pure Data)");
         sep();
         add(CMD_STUDIO, "Open Theme & Charm Studio");
-        add(CMD_AHLINA_CARD, "Ahlina Family Card: Copy for WhatsApp (وضع أهالينا)");
+        add(CMD_WANIS_CARD, "Wanis Companion: Copy Care Card for WhatsApp (ونيس)");
         add(CMD_MCP_SETUP, "Connect AI / MCP (Claude, Antigravity, ChatGPT)");
         add(CMD_GUIDE, "Show Quick Guide Inside Card");
         add(CMD_HELP, "Help, Shortcuts & Support");
@@ -1534,13 +1534,13 @@ mod win32_overlay {
                     CMD_PERSONA_EG => { s.set_persona("egyptian-zen"); need_paint = true; }
                     CMD_PERSONA_KYOTO => { s.set_persona("kyoto-calm"); need_paint = true; }
                     CMD_PERSONA_DATA => { s.set_persona("pure-data"); need_paint = true; }
-                    CMD_AHLINA_CARD => {
-                        record_ui_interaction("ui_ahlina_card");
+                    CMD_WANIS_CARD => {
+                        record_ui_interaction("ui_wanis_card");
                         let diag = device_graph::full_diagnostic();
-                        let card = device_graph::format_ahlina_whatsapp_summary(&diag);
+                        let card = device_graph::format_wanis_companion_card(&diag);
                         let copied = copy_text_to_clipboard(hwnd, &card);
                         s.status_text = if copied {
-                            "تم نسخ كارت أهالينا! ابعته على واتساب".to_string()
+                            "تم نسخ كارت ونيس! ابعته على واتساب".to_string()
                         } else {
                             "تعذر النسخ — جرّب تاني".to_string()
                         };

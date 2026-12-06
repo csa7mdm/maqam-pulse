@@ -656,26 +656,36 @@ mod win32_diag {
     }
 }
 
-/// Plain-language Family Care ("Ahlina / وضع أهالينا") summary card ready to paste
-/// into WhatsApp so parents/grandparents never need to send blurry phone photos of errors.
-pub fn format_ahlina_whatsapp_summary(d: &FullDiagnosticReport) -> String {
-    let mood_ar = if d.health_score >= 85 {
-        "الجهاز هادي وشغال زي الفل"
+/// Friendly Tamagotchi-inspired Companion ("Wanis / وضع الونيس") summary card ready to paste
+/// into WhatsApp so anyone (parents, grandparents, neighbors, non-tech friends) gets warm,
+/// zero-jargon guidance and never needs to send blurry phone photos of errors.
+pub fn format_wanis_companion_card(d: &FullDiagnosticReport) -> String {
+    let (mood_ar, care_tip_ar) = if d.health_score >= 85 {
+        (
+            "ونيسك رايق ومبسوط — الجهاز هادي وشغال زي الفل",
+            "مفيش أي حاجة محتاجة قلق، كمل شغلك براحتك!",
+        )
     } else if d.health_score >= 60 {
-        "الجهاز تقيل شوية ومحتاج نريّحه"
+        (
+            "ونيسك حاسس بشوية زحمة ومحتاج ياخد نفس",
+            "اقفل كام صفحة مفتوحة في المتصفح أو ريّح الملفات المؤقتة وهيرجع نشيط فورًا.",
+        )
     } else {
-        "الجهاز مضغوط جامد دلوقتي"
+        (
+            "ونيسك تعبان شوية دلوقتي ومحتاج مساعدة سريعة",
+            "ابعت الرسالة دي لحد بيفهم في الكمبيوتر وهو هيعرف الحل في ثواني.",
+        )
     };
     let net_ar = match (d.net.internet_ok, d.net.latency_ms) {
-        (true, Some(ms)) => format!("النت شغال تمام (سرعة الاستجابة {ms}ms)"),
+        (true, Some(ms)) => format!("النت شغال تمام وبيتنفس كويس ({ms}ms)"),
         (true, None) => "النت شغال تمام".to_string(),
-        (false, _) => "النت فاصل عن الجهاز دلوقتي (راجع الراوتر أو الواي فاي)".to_string(),
+        (false, _) => "النت فاصل عن الجهاز دلوقتي (جرّب تراجع الواي فاي أو الراوتر)".to_string(),
     };
     let top_note = d
         .top_processes
         .first()
-        .map(|p| format!("أكتر برنامج واخد مساحة دلوقتي: {} ({:.0} MB)", p.name, p.rss_mb))
-        .unwrap_or_else(|| "مفيش برامج تقيلة دلوقتي".to_string());
+        .map(|p| format!("أكتر حاجة واخدة مجهود دلوقتي: {} ({:.0} MB)", p.name, p.rss_mb))
+        .unwrap_or_else(|| "الجهاز فاضي ورايق دلوقتي".to_string());
     let issue_codes: Vec<&str> = d.issues.iter().map(|i| i.code.as_str()).collect();
     let codes_str = if issue_codes.is_empty() {
         "NONE".to_string()
@@ -683,15 +693,17 @@ pub fn format_ahlina_whatsapp_summary(d: &FullDiagnosticReport) -> String {
         issue_codes.join(",")
     };
     format!(
-        "نبض مقام (وضع أهالينا) - صحة الجهاز: {}/100\n\
+        "Maqam Pulse — ونيس (Wanis Companion) | طاقة الجهاز: {}/100\n\
          الحالة: {}\n\
+         النصيحة: {}\n\
          {}\n\
-         الذاكرة (RAM): {:.0}% | المعالج (CPU): {:.0}%\n\
+         الذاكرة: {:.0}% | المجهود: {:.0}%\n\
          {}\n\
-         ملفات مؤقتة ينفع تتنضف بأمان: {:.1} MB\n\
-         [ملخص للدعم التقني: score={} ram={:.1}% ports={} issues={}]",
+         ملفات مؤقتة ينفع ننضفها بأمان: {:.1} MB\n\
+         [ملخص سريع للدعم: score={} ram={:.1}% ports={} issues={}]",
         d.health_score,
         mood_ar,
+        care_tip_ar,
         net_ar,
         d.ram_percent,
         d.cpu_percent,
@@ -734,8 +746,8 @@ mod tests {
         let diag = full_diagnostic();
         assert!(diag.health_score <= 100);
         assert!(!diag.storage.drives.is_empty());
-        let card = format_ahlina_whatsapp_summary(&diag);
-        assert!(card.contains("وضع أهالينا"));
+        let card = format_wanis_companion_card(&diag);
+        assert!(card.contains("ونيس"));
         assert!(card.contains("score="));
     }
 }

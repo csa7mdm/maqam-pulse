@@ -15,9 +15,9 @@ Live collision audit across GitHub (`gh search repos`) and web search revealed a
 | Layer | Name | Audience / Channel | Why It Wins |
 |---|---|---|---|
 | **Standard Default (Official)** | **`Maqam Pulse`** (`csa7mdm/maqam-pulse`) | GitHub, Hacker News, Product Hunt, Winget/Scoop/Homebrew, Maqam Website, Enterprise/CISOs | `0` collisions, timeless Swiss/Cairo craft tone, every install builds Maqam brand equity directly |
-| **Edgy / "حرش" Alias (MENA)** | **`فكّاك` (`Fakkak`)** | TikTok, IG Reels, Facebook, Egyptian Tech Twitter, Cairo Dev Communities | Street-smart, unforgettable, funny, literally means "the untangler/un-freezer" ("فكّاك التهنيجة في نص ميجا") |
-| **Edgy / Challenger Hook (Global)** | **`The 493 KB Anti-Electron Blade`** | Show HN, r/rust, r/windows, X/Twitter Dev Threads | Provocative anti-bloat punch that cuts through generic AI/dev tool noise |
-| **Family Care Mode** | **`وضع أهالينا` (`Ahlina Mode`)** | Parents, Grandparents, Non-Tech Households, WhatsApp/FB Trust Track | Warm, dignified, zero jargon, triggers Family Proxy Distribution (1 dev -> 2+ family laptops) |
+| **Egyptian Lingo Alias (MENA)** | **`ونيس` (`Wanis`)** | TikTok, IG Reels, Facebook, Egyptian Tech Twitter, Non-Tech Households | Classy, warm, universally loved Egyptian lingo ("ونيسك على الجهاز"). Zero slang risk; instantly evokes friendly companionship |
+| **Challenger Hook (Global)** | **`The 493 KB Anti-Electron Blade`** | Show HN, r/rust, r/windows, X/Twitter Dev Threads | Provocative anti-bloat punch that cuts through generic AI/dev tool noise |
+| **Zero-Tech Companion Mode** | **`وضع الونيس` (`Wanis Companion Mode`)** | Anyone non-technical (parents, grandparents, neighbors, friends), WhatsApp/FB Trust Track | Inspired by **Tamagotchi / Finch**: treats your PC like a friendly digital companion you care for together. Zero jargon, zero patronizing "elderly" labels, positive mood feedback, 1-click WhatsApp care card |
 
 ---
 
@@ -30,7 +30,7 @@ flowchart LR
     P2["3. Pure Rust Pivot<br/>7 Crates, 0 external deps<br/>493.5 KB GUI, 0.00% idle CPU"]
     P3["4. Craft & CIA Hardening<br/>Win11 DWM Acrylic + WCAG AAA<br/>Fail-closed MCP 2.0 (386 KB)"]
     P4["5. Live Self-Proof<br/>1-call full_diagnostic (58ms)<br/>Caught 89.7% RAM on founder PC"]
-    P5["6. The Human Soul<br/>Ahlina Family Mode +<br/>Glass-Box Public Trends"]
+    P5["6. The Human Soul<br/>Wanis Companion Mode (Tamagotchi) +<br/>Glass-Box Public Trends"]
 
     P0 --> P1 --> P2 --> P3 --> P4 --> P5
 ```
@@ -64,8 +64,8 @@ Every number below is verified directly from compiled binaries, `cargo test`, `c
 - Built `full_diagnostic` (1-call pipeline + 2-Phase Plan-Then-Approve safety: Phase 1 read-only, Phase 2 requires explicit `--allow-actions` and `dry_run: false`).
 - Ran live on the founder's own 32 GB Windows PC: completed in **116 ms total (~58 ms pure local Rust scan + 58 ms net RTT)**, scored **67/100**, and immediately caught **89.7% RAM pressure** (`language_server.exe` at 1,706 MB + `chrome.exe` at 1,327 MB) plus **241.61 MB reclaimable `%TEMP%`** on `D:\` (83.4% full).
 
-### Chapter 5: The Human Soul (`v0.7.0` Ahlina Mode & Glass-Box Trends)
-- **Pivot from "Hackers Only" to "Two Generations":** Added **وضع أهالينا (`Ahlina Mode`)** so parents and grandparents get giant high-contrast Arabic/English text, zero scary jargon, 1-click safe relief, and a 1-click **"ابعت الحالة لابني/لبنتي"** WhatsApp summary card.
+### Chapter 5: The Human Soul (`v0.7.0` Wanis Companion Mode & Glass-Box Trends)
+- **Pivot from "Hackers Only" to "Everyone (0% Technical Included)":** Added **وضع الونيس (`Wanis Companion Mode`)** inspired by classic digital pets (**Tamagotchi / Finch**). Instead of scary metrics or patronizing "elderly" labels, your PC feels like a friendly, gentle companion that grows calm with you ("ونيسك رايق ومبسوط" / "ونيسك حاسس بشوية زحمة ومحتاج ياخد نفس"), plus a 1-click WhatsApp care card you can send to any friend, neighbor, or family member who knows tech.
 - **Glass-Box Transparent Telemetry:** Default is 100% local-only (`interactions.jsonl`, zero PII). Optional opt-in `--share-trends` lets users inspect the exact ~200-byte allowlisted JSON before sending, powering a live public "Community PC Trends" widget on Maqam's website.
 
 ---
@@ -76,13 +76,13 @@ Aligned with `ops/social-hub/AGENTS.md` (`1 Shared Core x N Segment Hooks`, Prev
 
 | Episode | Angle / Story Arc | Primary Channels | Visual Mode | Core Hook (0-4s) |
 |---|---|---|---|---|
-| **Ep 1: The Anti-Bloat Punch** | "493 KB vs 400 MB Electron" (Fakkak / Blade) | TikTok, IG Reels, X, Show HN | AAA Human POV + Live Task Manager split | "ليه برنامج بيقولك الرام مليانة بياكل 400 ميجا رام؟ عملنا بديل في نص ميجا!" |
+| **Ep 1: The Anti-Bloat Punch** | "493 KB vs 400 MB Electron" (Maqam Pulse / Blade) | TikTok, IG Reels, X, Show HN | AAA Human POV + Live Task Manager split | "ليه برنامج بيقولك الرام مليانة بياكل 400 ميجا رام؟ عملنا بديل في نص ميجا!" |
 | **Ep 2: The Honest AI Story** | "When our AI coding agent failed at loop 6, we went Pure Rust" | LinkedIn, Dev.to, Medium, X | Zen Studio Clean + Real benchmark table | "We tried building a Win32 Rust tool with a $0 AI agent. Here is the exact line where we pulled the Kill Switch." |
 | **Ep 3: My AI Fixed My PC in 58ms** | Live `full_diagnostic` MCP 2.0 demo catching 89.7% RAM | YouTube Shorts, X, Reddit (`r/rust`, `r/ClaudeAI`) | Macro UI full-width terminal + Acrylic widget | "I gave Claude a 386 KB Rust MCP server. In 58 milliseconds it found why my 32 GB laptop was choking." |
-| **Ep 4: The Grandma / Ahlina Story** | "عملنا برنامج كمبيوتر ينفع للمبرمج ولجدته في نفس الوقت" | Facebook, WhatsApp Status, IG Reels, LinkedIn | Warm Cairo POV + Ahlina Mode + WhatsApp Card | "كل بيت فيه مكالمة الساعة 11 بالليل: الحقني الكمبيوتر مهنج! فقررنا نعمل وضع أهالينا..." |
+| **Ep 4: The Wanis Companion Story** | "Tamagotchi للكمبيوتر: ونيس أليف يفهمه المبرمج وجدته وجارك" | Facebook, WhatsApp Status, IG Reels, LinkedIn | Warm Cairo POV + Wanis Companion + WhatsApp Card | "فاكر لعبة الحيوان الأليف اللي كنا بنربّيه زمان؟ عملنا زيه للكمبيوتر اسمه ونيس... عشان مفيش حد يخاف من التهنيجة تاني!" |
 | **Ep 5: Glass-Box Privacy Pledge** | Why we show you the exact 200-byte JSON before sending anything | Hacker News, LinkedIn, Maqam Website Blog | Zen Studio Clean + JSON Inspector | "Open-source telemetry usually ruins trust. Here is how we made ours 100% inspectable and public." |
 
 ### Cross-Linking Snowball Checklist (Every Post Must Link Two Hubs)
 - Every Social Post -> links to **Maqam Website `/pulse`** (landing + live Studio + live Trends) AND **GitHub `csa7mdm/maqam-pulse`**.
-- Every GitHub README / Release -> links back to **Maqam Website `/pulse`** + **Ahlina Guide** + **Contributor Theme Gallery**.
+- Every GitHub README / Release -> links back to **Maqam Website `/pulse`** + **Wanis Companion Guide** + **Contributor Theme Gallery**.
 - Every In-App Share Card & WhatsApp Card -> carries a clean, non-intrusive `Maqam Pulse (493 KB, Open Source)` signature.
