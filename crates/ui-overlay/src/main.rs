@@ -419,6 +419,8 @@ mod win32_overlay {
         fn DeleteObject(ho: HGDIOBJ) -> BOOL;
         fn SetBkMode(hdc: HDC, mode: i32) -> i32;
         fn SetTextColor(hdc: HDC, color: u32) -> u32;
+        fn MoveToEx(hdc: HDC, x: i32, y: i32, lppt: *mut POINT) -> BOOL;
+        fn LineTo(hdc: HDC, x: i32, y: i32) -> BOOL;
         fn CreateFontW(
             c_height: i32,
             c_width: i32,
@@ -451,6 +453,7 @@ mod win32_overlay {
         player: SoundscapePlayer,
         expanded: bool,
         pinned_expanded: bool,
+        menu_open: bool,
         show_onboarding: bool,
         tracking_mouse: bool,
         pos_x: i32,
@@ -460,6 +463,7 @@ mod win32_overlay {
         redraw_count: u64,
         cpu_pct: f32,
         ram_pct: f32,
+        cpu_history: [f32; 16],
         last_drawn_cpu: f32,
         last_drawn_ram: f32,
         ram_used_gb: f32,
@@ -481,6 +485,21 @@ mod win32_overlay {
 
     fn to_wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn first_run_marker_path() -> PathBuf {
+        let base = env::var("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| env::temp_dir());
+        base.join("zen-pulse").join(".onboarded")
+    }
+
+    fn mark_onboarded() {
+        let p = first_run_marker_path();
+        if let Some(dir) = p.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        let _ = fs::write(p, "1");
     }
 
     fn open_studio() {
@@ -529,8 +548,10 @@ mod win32_overlay {
                     player.start(soundscape.clone(), 0.14);
                 }
             }
+            let first_run = !first_run_marker_path().exists();
+            let open_pinned = start_pinned || first_run;
             let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-            let init_w = if start_pinned { EXPANDED_W } else { CALM_W };
+            let init_w = if open_pinned { EXPANDED_W } else { CALM_W };
             let pos_x = (screen_w - init_w - MARGIN_RIGHT).max(16);
 
             let mut s = Self {
@@ -545,9 +566,10 @@ mod win32_overlay {
                 soundscape,
                 audio_enabled,
                 player,
-                expanded: start_pinned,
-                pinned_expanded: start_pinned,
-                show_onboarding: start_pinned,
+                expanded: open_pinned,
+                pinned_expanded: open_pinned,
+                menu_open: false,
+                show_onboarding: open_pinned,
                 tracking_mouse: false,
                 pos_x,
                 pos_y: MARGIN_TOP,
@@ -556,6 +578,7 @@ mod win32_overlay {
                 redraw_count: 0,
                 cpu_pct: 0.0,
                 ram_pct: 0.0,
+                cpu_history: [12.0; 16],
                 last_drawn_cpu: -10.0,
                 last_drawn_ram: -10.0,
                 ram_used_gb: 0.0,
@@ -577,9 +600,12 @@ mod win32_overlay {
         fn toggle_pomodoro(&mut self) {
             let now = Instant::now();
             self.pomodoro.toggle(now);
-            if self.pomodoro.phase == PomodoroPhase::Focus && self.audio_enabled {
+            if self.pomodoro.phase == PomodoroPhase::Focus {
+                // Auto-start gentle soundscape on Focus start so user hears immediate calm feedback
+                self.audio_enabled = true;
                 self.player.start(self.soundscape.clone(), 0.14);
             } else {
+                self.audio_enabled = false;
                 self.player.stop();
             }
         }
@@ -625,6 +651,8 @@ mod win32_overlay {
                 let raw_fast = self.provider.sample_fast();
                 let smoothed = self.smoother.smooth_fast(&raw_fast);
                 self.cpu_pct = smoothed.cpu_percent.clamp(0.0, 100.0);
+                self.cpu_history.rotate_left(1);
+                self.cpu_history[15] = self.cpu_pct;
                 self.ram_used_gb = smoothed.ram_used_mb / 1024.0;
                 self.ram_total_gb = (smoothed.ram_total_mb / 1024.0).max(0.1);
                 self.ram_pct = ((smoothed.ram_used_mb / smoothed.ram_total_mb.max(1.0)) * 100.0)
@@ -861,33 +889,23 @@ mod win32_overlay {
         let _ = DeleteObject(dot_brush);
         let _ = DeleteObject(dot_pen);
 
-        // Three hairline indicators (CPU, RAM, Drive)
-        let drive_pct = s
-            .drives
-            .first()
-            .map(|d| (d.1 / d.2.max(0.1)) * 100.0)
-            .unwrap_or(0.0);
-        draw_hairline_bar(
-            hdc,
-            RECT { left: 34, top: 14, right: 80, bottom: 17 },
-            s.cpu_pct,
-            surface,
-            accent,
-        );
-        draw_hairline_bar(
-            hdc,
-            RECT { left: 34, top: 20, right: 80, bottom: 23 },
-            s.ram_pct,
-            surface,
-            warn_c,
-        );
-        draw_hairline_bar(
-            hdc,
-            RECT { left: 34, top: 26, right: 80, bottom: 29 },
-            drive_pct,
-            surface,
-            muted,
-        );
+        // Live real-time 16-point Nile Pulse Sparkline right next to the status dot
+        let wave_pen = CreatePen(PS_SOLID, 2, dot_color);
+        let owp = SelectObject(hdc, wave_pen);
+        let x0 = 32;
+        let step = 4; // 15 * 4 = 60px wide (x = 32..92)
+        for (i, &val) in s.cpu_history.iter().enumerate() {
+            let px = x0 + (i as i32) * step;
+            let norm = (val.clamp(0.0, 100.0) / 100.0) * 18.0;
+            let py = 30 - norm.round() as i32; // y in [12..30]
+            if i == 0 {
+                let _ = MoveToEx(hdc, px, py, ptr::null_mut());
+            } else {
+                let _ = LineTo(hdc, px, py);
+            }
+        }
+        SelectObject(hdc, owp);
+        let _ = DeleteObject(wave_pen);
 
         if s.pomodoro.phase != PomodoroPhase::Idle {
             draw_hairline_bar(
@@ -1082,17 +1100,23 @@ mod win32_overlay {
                 let _ = DrawTextW(hdc, pw.as_ptr(), -1, &mut prc, DT_SINGLELINE | DT_LEFT);
             }
 
-            // Clickable Rounded Pill Buttons Row (y = 248..282)
+            // Clickable Rounded Pill Buttons Row (y = 252..282)
             let by1 = EXPANDED_H - 44;
             let by2 = EXPANDED_H - 14;
             let focus_lbl = if s.pomodoro.phase == PomodoroPhase::Focus { "Pause" } else { "Focus" };
             let audio_lbl = if s.audio_enabled { "Sound ON" } else { "Sound" };
-            let pin_lbl = if s.pinned_expanded { "Pinned" } else { "Pin" };
-            let guide_lbl = if s.show_onboarding { "Back" } else { "Guide" };
+            let theme_lbl = match s.theme.id.as_str() {
+                "nile-dusk" => "Nile >",
+                "siwa-linen" => "Siwa >",
+                "washi-dark" => "Washi >",
+                _ => "Cairo >",
+            };
+            let pin_lbl = if s.pinned_expanded { "Pinned" } else { "Pin Open" };
+            let guide_lbl = if s.show_onboarding { "Got it!" } else { "Guide" };
 
             draw_pill_btn(
                 hdc,
-                RECT { left: 14, top: by1, right: 78, bottom: by2 },
+                RECT { left: 14, top: by1, right: 76, bottom: by2 },
                 focus_lbl,
                 surface,
                 if s.pomodoro.phase == PomodoroPhase::Focus { accent } else { border },
@@ -1100,7 +1124,7 @@ mod win32_overlay {
             );
             draw_pill_btn(
                 hdc,
-                RECT { left: 84, top: by1, right: 158, bottom: by2 },
+                RECT { left: 82, top: by1, right: 154, bottom: by2 },
                 audio_lbl,
                 surface,
                 if s.audio_enabled { accent } else { border },
@@ -1108,15 +1132,15 @@ mod win32_overlay {
             );
             draw_pill_btn(
                 hdc,
-                RECT { left: 164, top: by1, right: 224, bottom: by2 },
-                "Theme",
+                RECT { left: 160, top: by1, right: 222, bottom: by2 },
+                theme_lbl,
                 surface,
                 border,
                 fg,
             );
             draw_pill_btn(
                 hdc,
-                RECT { left: 230, top: by1, right: 288, bottom: by2 },
+                RECT { left: 228, top: by1, right: 296, bottom: by2 },
                 pin_lbl,
                 surface,
                 if s.pinned_expanded { warn_c } else { border },
@@ -1124,7 +1148,7 @@ mod win32_overlay {
             );
             draw_pill_btn(
                 hdc,
-                RECT { left: 294, top: by1, right: w - 14, bottom: by2 },
+                RECT { left: 302, top: by1, right: w - 14, bottom: by2 },
                 guide_lbl,
                 surface,
                 if s.show_onboarding { accent } else { border },
@@ -1179,7 +1203,17 @@ mod win32_overlay {
         let mut pt: POINT = mem::zeroed();
         let _ = GetCursorPos(&mut pt);
         let _ = SetForegroundWindow(hwnd);
+        STATE.with(|c| {
+            if let Some(s) = c.borrow_mut().as_mut() {
+                s.menu_open = true;
+            }
+        });
         let cmd = TrackPopupMenu(hmenu, TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, hwnd, ptr::null());
+        STATE.with(|c| {
+            if let Some(s) = c.borrow_mut().as_mut() {
+                s.menu_open = false;
+            }
+        });
         let _ = DestroyMenu(hmenu);
 
         if cmd == CMD_EXIT {
@@ -1321,10 +1355,13 @@ mod win32_overlay {
                                 };
                                 s.set_theme(next);
                                 changed = true;
-                            } else if x < 292 {
+                            } else if x < 298 {
                                 s.pinned_expanded = !s.pinned_expanded;
                                 changed = true;
                             } else {
+                                if s.show_onboarding {
+                                    mark_onboarded();
+                                }
                                 s.show_onboarding = !s.show_onboarding;
                                 changed = true;
                             }
@@ -1369,7 +1406,7 @@ mod win32_overlay {
                 STATE.with(|cell| {
                     if let Some(s) = cell.borrow_mut().as_mut() {
                         s.tracking_mouse = false;
-                        if s.expanded && !s.pinned_expanded {
+                        if s.expanded && !s.pinned_expanded && !s.menu_open {
                             capture_current_pos(hwnd, s);
                             s.expanded = false;
                             apply_window_geometry(hwnd, s);
