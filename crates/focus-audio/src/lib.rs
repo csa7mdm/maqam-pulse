@@ -251,6 +251,39 @@ pub struct DspSynth {
     sub_p: f32,
     beat_phase: f32,
     step_idx: usize,
+    wav_pcm: Vec<i16>,
+    wav_pos: usize,
+}
+
+fn load_wav_pcm_stereo_i16(path: &Path) -> Vec<i16> {
+    let Ok(bytes) = fs::read(path) else {
+        return Vec::new();
+    };
+    if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Vec::new();
+    }
+    let mut off = 12usize;
+    while off + 8 <= bytes.len() {
+        let id = &bytes[off..off + 4];
+        let sz = u32::from_le_bytes([bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]]) as usize;
+        off += 8;
+        if id == b"data" {
+            let end = (off + sz).min(bytes.len());
+            let mut out = Vec::with_capacity((end - off) / 2);
+            let mut i = off;
+            while i + 1 < end {
+                out.push(i16::from_le_bytes([bytes[i], bytes[i + 1]]));
+                i += 2;
+            }
+            // Ensure even sample count (stereo pairs)
+            if out.len() % 2 == 1 {
+                out.pop();
+            }
+            return out;
+        }
+        off = off.saturating_add(sz + (sz & 1));
+    }
+    Vec::new()
 }
 
 impl DspSynth {
@@ -259,6 +292,10 @@ impl DspSynth {
     }
 
     pub fn with_load(preset: SoundscapePreset, volume: f32, load_x1000: Arc<AtomicU32>) -> Self {
+        let wav_pcm = match &preset {
+            SoundscapePreset::WavFile(p) => load_wav_pcm_stereo_i16(p),
+            _ => Vec::new(),
+        };
         Self {
             preset,
             sample_rate: 44_100.0,
@@ -268,7 +305,7 @@ impl DspSynth {
             brown_l: 0.0,
             brown_r: 0.0,
             pink_b: [0.0; 3],
-            volume: volume.clamp(0.0, 0.5),
+            volume: volume.clamp(0.0, 0.85),
             load_x1000,
             smoothed_load: 0.25,
             pad_p1: 0.0,
@@ -279,6 +316,8 @@ impl DspSynth {
             sub_p: 0.0,
             beat_phase: 0.0,
             step_idx: 0,
+            wav_pcm,
+            wav_pos: 0,
         }
     }
 
@@ -365,7 +404,19 @@ impl DspSynth {
                     let pan_r = if self.step_idx.is_multiple_of(2) { 0.92 } else { 1.08 };
                     (pad_l + pluck * pan_l + sub + bed, pad_r + pluck * pan_r + sub + bed)
                 }
-                SoundscapePreset::WavFile(_) => (0.0, 0.0),
+                SoundscapePreset::WavFile(_) => {
+                    if self.wav_pcm.len() >= 2 {
+                        let l = self.wav_pcm[self.wav_pos] as f32 / 32767.0;
+                        let r = self.wav_pcm[self.wav_pos + 1] as f32 / 32767.0;
+                        self.wav_pos += 2;
+                        if self.wav_pos + 1 >= self.wav_pcm.len() {
+                            self.wav_pos = 0;
+                        }
+                        (l, r)
+                    } else {
+                        (0.0, 0.0)
+                    }
+                }
             };
             let sl = (l * self.volume).clamp(-1.0, 1.0);
             let sr = (r * self.volume).clamp(-1.0, 1.0);

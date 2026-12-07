@@ -293,6 +293,7 @@ mod win32_overlay {
     const CMD_FOCUS: i32 = 102;
     const CMD_AUDIO: i32 = 103;
     const CMD_BIO_MUSIC: i32 = 104;
+    const CMD_OPEN_AUDIO_CACHE: i32 = 105;
     const CMD_CHECK_UPDATE: i32 = 408;
     const CMD_THEME_NILE: i32 = 201;
     const CMD_THEME_SIWA: i32 = 202;
@@ -844,6 +845,33 @@ Start-Process -FilePath $dst
         }
     }
 
+    fn find_cached_flow_wav() -> Option<std::path::PathBuf> {
+        let dir = std::env::var("LOCALAPPDATA")
+            .map(|p| std::path::PathBuf::from(p).join("ZenPulse").join("audio_cache"))
+            .ok()?;
+        let primary = dir.join("flow-state.wav");
+        if primary.is_file() {
+            return Some(primary);
+        }
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.extension().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("wav")).unwrap_or(false) {
+                    return Some(p);
+                }
+            }
+        }
+        None
+    }
+
+    fn open_audio_cache_dir(hwnd: HWND) {
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let dir = std::path::PathBuf::from(local).join("ZenPulse").join("audio_cache");
+            let _ = std::fs::create_dir_all(&dir);
+            open_url_native(hwnd, &dir.to_string_lossy());
+        }
+    }
+
     fn open_url_native(hwnd: HWND, url: &str) {
         let op = to_wide("open");
         let target = to_wide(url);
@@ -988,13 +1016,18 @@ Start-Process -FilePath $dst
         fn toggle_audio(&mut self) {
             record_ui_interaction("ui_sound");
             if !self.audio_enabled {
-                // First tap starts Bio-Performance Maqam Music Mode (synced to live CPU/RAM!)
-                self.soundscape = SoundscapePreset::BioPerformanceMaqam;
-                self.audio_enabled = true;
-                self.player.set_system_load(self.normalized_load());
-                self.player.start(self.soundscape.clone(), 0.22);
-            } else if self.soundscape == SoundscapePreset::BioPerformanceMaqam {
-                // Second tap switches to static Calm Brown Noise
+                // First tap plays real zero-seam studio Flow State WAV from audio_cache (if present), else Calm Brown
+                if let Some(wav) = find_cached_flow_wav() {
+                    self.soundscape = SoundscapePreset::WavFile(wav);
+                    self.audio_enabled = true;
+                    self.player.start(self.soundscape.clone(), 0.55);
+                } else {
+                    self.soundscape = SoundscapePreset::BrownNoise;
+                    self.audio_enabled = true;
+                    self.player.start(self.soundscape.clone(), 0.14);
+                }
+            } else if matches!(self.soundscape, SoundscapePreset::WavFile(_)) {
+                // Second tap switches to Calm Brown Noise
                 self.soundscape = SoundscapePreset::BrownNoise;
                 self.player.start(self.soundscape.clone(), 0.14);
             } else {
@@ -1006,14 +1039,18 @@ Start-Process -FilePath $dst
 
         fn toggle_bio_music(&mut self) {
             record_ui_interaction("ui_bio_music");
-            if self.audio_enabled && self.soundscape == SoundscapePreset::BioPerformanceMaqam {
+            if self.audio_enabled && matches!(self.soundscape, SoundscapePreset::WavFile(_)) {
                 self.audio_enabled = false;
                 self.player.stop();
+            } else if let Some(wav) = find_cached_flow_wav() {
+                self.soundscape = SoundscapePreset::WavFile(wav);
+                self.audio_enabled = true;
+                self.player.start(self.soundscape.clone(), 0.55);
             } else {
                 self.soundscape = SoundscapePreset::BioPerformanceMaqam;
                 self.audio_enabled = true;
                 self.player.set_system_load(self.normalized_load());
-                self.player.start(SoundscapePreset::BioPerformanceMaqam, 0.22);
+                self.player.start(SoundscapePreset::BioPerformanceMaqam, 0.18);
             }
         }
 
@@ -1565,7 +1602,9 @@ Start-Process -FilePath $dst
                 let _ = SetTextColor(hdc, fg);
                 let _ = DrawTextW(hdc, dw.as_ptr(), -1, &mut dev_rc, DT_SINGLELINE | DT_LEFT);
 
-                let pomo_txt = if s.audio_enabled && s.soundscape == SoundscapePreset::BioPerformanceMaqam {
+                let pomo_txt = if s.audio_enabled && matches!(s.soundscape, SoundscapePreset::WavFile(_)) {
+                    format!("Flow Music: Zero-Seam Studio Loop  ·  Focus: {}", s.pomodoro.remaining_mm_ss())
+                } else if s.audio_enabled && s.soundscape == SoundscapePreset::BioPerformanceMaqam {
                     let load = s.normalized_load();
                     let bpm = bio_music_bpm(load);
                     let mood = if bpm <= 72 { "Calm Flow" } else if bpm <= 79 { "Active Groove" } else { "Warming Up" };
@@ -1612,6 +1651,8 @@ Start-Process -FilePath $dst
             let focus_lbl = if s.pomodoro.phase == PomodoroPhase::Focus { "Pause" } else { "Focus" };
             let audio_lbl = if !s.audio_enabled {
                 "Sound"
+            } else if matches!(s.soundscape, SoundscapePreset::WavFile(_)) {
+                "Flow ON"
             } else if s.soundscape == SoundscapePreset::BioPerformanceMaqam {
                 "Pulse ON"
             } else {
@@ -1908,6 +1949,8 @@ Start-Process -FilePath $dst
             },
         );
         add_to(sub_focus, CMD_AUDIO, if audio_on { "Cycle / Mute Soundscape" } else { "Play Calm Brown Noise" });
+        sep(sub_focus);
+        add_to(sub_focus, CMD_OPEN_AUDIO_CACHE, "Open Music Cache Folder (Custom .wav)");
         add_sub(hmenu, sub_focus, "Focus && Soundscape");
         set_pos_icon(3, 2, silver);
         sep(hmenu); // Pos 4
@@ -1993,6 +2036,10 @@ Start-Process -FilePath $dst
         }
         if cmd == CMD_CHECK_UPDATE {
             run_1click_updater(hwnd);
+            return;
+        }
+        if cmd == CMD_OPEN_AUDIO_CACHE {
+            open_audio_cache_dir(hwnd);
             return;
         }
 
