@@ -15,7 +15,8 @@ use core_telemetry::PlatformTelemetryProvider;
 use device_graph::{net_pulse, top_processes, DeviceEventWatcher, DeviceGraph};
 use device_graph::WindowsTelemetryProvider;
 #[cfg(windows)]
-use focus_audio::{bio_music_bpm, PomodoroPhase, PomodoroTimer, SoundscapePlayer, SoundscapePreset};
+use focus_audio::{bio_music_bpm, PomodoroPhase, PomodoroTimer, SoundscapePlayer};
+use focus_audio::SoundscapePreset;
 #[cfg(windows)]
 use persona_engine::HealthState;
 use persona_engine::{PersonaPack, ThemePack};
