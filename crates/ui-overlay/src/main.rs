@@ -302,6 +302,7 @@ mod win32_overlay {
     const CMD_HELP: i32 = 404;
     const CMD_WANIS_CARD: i32 = 405;
     const CMD_NET_RESCUE: i32 = 406;
+    const CMD_CLOUD_APP: i32 = 407;
     const CMD_EXIT: i32 = 999;
 
     const CF_UNICODETEXT: u32 = 13;
@@ -705,6 +706,23 @@ mod win32_overlay {
             "open_studio_native(section='{section}', path='{target_str}') -> rc={rc}"
         ));
         record_ui_interaction(&format!("ui_studio:{section}"));
+    }
+
+    fn open_url_native(hwnd: HWND, url: &str) {
+        let op = to_wide("open");
+        let target = to_wide(url);
+        let rc = unsafe {
+            ShellExecuteW(
+                hwnd,
+                op.as_ptr(),
+                target.as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        log_line(&format!("open_url_native(url='{url}') -> rc={rc}"));
+        record_ui_interaction("ui_cloud_app");
     }
 
     unsafe fn load_app_icon() -> HICON {
@@ -1475,6 +1493,7 @@ mod win32_overlay {
         add(CMD_STUDIO, "Open Theme & Charm Studio");
         add(CMD_WANIS_CARD, "Wanis Companion: Copy Care Card for WhatsApp (ونيس)");
         add(CMD_NET_RESCUE, "Wanis Network Rescue: Check Wi-Fi / Router / DNS (تشخيص النت)");
+        add(CMD_CLOUD_APP, "Mobile Cloud & Optional Account Login (/app)");
         add(CMD_MCP_SETUP, "Connect AI / MCP (Claude, Antigravity, ChatGPT)");
         add(CMD_GUIDE, "Show Quick Guide Inside Card");
         add(CMD_HELP, "Help, Shortcuts & Support");
@@ -1507,6 +1526,10 @@ mod win32_overlay {
         }
         if cmd == CMD_MCP_SETUP {
             open_studio_native(hwnd, "mcp");
+            return;
+        }
+        if cmd == CMD_CLOUD_APP {
+            open_url_native(hwnd, "https://maqam-pulse-relay.safy-eg.workers.dev/app");
             return;
         }
         if cmd == CMD_HELP {

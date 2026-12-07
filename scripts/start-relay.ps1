@@ -12,6 +12,9 @@ param(
     [string]$RelayBase = "https://maqam-pulse-relay.safy-eg.workers.dev",
     [string]$PairCode = "",
     [string]$DeviceLabel = $env:COMPUTERNAME,
+    [string]$AccountHandle = "",
+    [string]$AccountPin = "",
+    [string]$GroupName = "My Devices",
     [int]$HeartbeatSec = 30,
     [switch]$AllowActions,
     [switch]$Once
@@ -41,10 +44,29 @@ $mcpExe = @(
 if (-not $mcpExe) { throw "Could not locate zen-pulse-mcp.exe" }
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-Write-Host "Maqam Pulse 2-Way Cloudflare Relay (v1.1.0, `$0/mo)" -ForegroundColor Cyan
+Write-Host "Maqam Pulse 2-Way Cloudflare Relay (v1.2.0, `$0/mo)" -ForegroundColor Cyan
 Write-Host "  Device     : $DeviceLabel"
 Write-Host "  Mobile URL : $RelayBase/m/$PairCode"
+Write-Host "  Cloud Hub  : $RelayBase/app"
+Write-Host "  Mobile MCP : $RelayBase/mcp (OAuth 2.1)"
 Write-Host "  Actions    : $(if ($AllowActions) { 'Guarded Actions Enabled' } else { 'Read-Only Safe Mode' })"
+
+if ($AccountHandle -and $AccountPin) {
+    try {
+        $linkBody = [ordered]@{
+            handle       = $AccountHandle
+            pin          = $AccountPin
+            pair_code    = $PairCode
+            device_label = $DeviceLabel
+            group_name   = $GroupName
+        } | ConvertTo-Json -Compress
+        $linkBytes = [System.Text.Encoding]::UTF8.GetBytes($linkBody)
+        $linkRes = Invoke-RestMethod -Method Post -Uri "$RelayBase/api/account/link-device" -ContentType "application/json; charset=utf-8" -Body $linkBytes -TimeoutSec 15
+        Write-Host "  Account    : Linked to @$($linkRes.handle) ($($linkRes.total_devices) device(s))" -ForegroundColor Green
+    } catch {
+        Write-Host "  [WARN] Optional account link failed: $_" -ForegroundColor Yellow
+    }
+}
 
 function Push-Snapshot {
     param([string]$CmdNote = "")
