@@ -15,7 +15,7 @@ use core_telemetry::PlatformTelemetryProvider;
 use device_graph::{net_pulse, top_processes, DeviceEventWatcher, DeviceGraph};
 use device_graph::WindowsTelemetryProvider;
 #[cfg(windows)]
-use focus_audio::{bio_music_bpm, PomodoroPhase, PomodoroTimer, SoundscapePlayer};
+use focus_audio::{PomodoroPhase, PomodoroTimer, SoundscapePlayer};
 use focus_audio::SoundscapePreset;
 #[cfg(windows)]
 use persona_engine::HealthState;
@@ -298,6 +298,9 @@ mod win32_overlay {
     const CMD_OPEN_AUDIO_CACHE: i32 = 105;
     const CMD_OPEN_MOODFORM: i32 = 106;
     const CMD_OPEN_MARKET: i32 = 107;
+    const CMD_TOGGLE_WIDE: i32 = 108;
+    const CMD_EDIT_LAYOUT: i32 = 109;
+    const CMD_OPEN_WEB_MARKET: i32 = 113;
     const CMD_SRC_SEQ: i32 = 110;
     const CMD_SRC_BROWN: i32 = 111;
     const CMD_SRC_PINK: i32 = 112;
@@ -343,7 +346,9 @@ mod win32_overlay {
     const CALM_W: i32 = 292;
     const CALM_H: i32 = 44;
     const EXPANDED_W: i32 = 368;
+    const WIDE_W: i32 = 668;
     const EXPANDED_H: i32 = 296;
+    const PS_DASH: i32 = 1;
     const MARGIN_TOP: i32 = 20;
     const MARGIN_RIGHT: i32 = 22;
     const VISUAL_DEADBAND_PCT: f32 = 2.0;
@@ -613,6 +618,197 @@ mod win32_overlay {
         ) -> HFONT;
     }
 
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum ActiveView {
+        Pulse,
+        Sound,
+        Themes,
+        Guide,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum WidgetBlock {
+        CpuRam,
+        SoundStrip,
+        Disks,
+        DevicesFocus,
+        MarketPick,
+    }
+
+    impl WidgetBlock {
+        fn as_key(self) -> &'static str {
+            match self {
+                WidgetBlock::CpuRam => "cpu_ram",
+                WidgetBlock::SoundStrip => "sound_strip",
+                WidgetBlock::Disks => "disks",
+                WidgetBlock::DevicesFocus => "devices_focus",
+                WidgetBlock::MarketPick => "market_pick",
+            }
+        }
+        fn from_key(k: &str) -> Option<Self> {
+            match k.trim() {
+                "cpu_ram" => Some(WidgetBlock::CpuRam),
+                "sound_strip" => Some(WidgetBlock::SoundStrip),
+                "disks" => Some(WidgetBlock::Disks),
+                "devices_focus" => Some(WidgetBlock::DevicesFocus),
+                "market_pick" => Some(WidgetBlock::MarketPick),
+                _ => None,
+            }
+        }
+        fn label(self) -> &'static str {
+            match self {
+                WidgetBlock::CpuRam => "CPU & RAM Telemetry",
+                WidgetBlock::SoundStrip => "Now Playing & Volume",
+                WidgetBlock::Disks => "Storage Disks",
+                WidgetBlock::DevicesFocus => "Devices & Focus Timer",
+                WidgetBlock::MarketPick => "Marketplace Top Pick",
+            }
+        }
+        fn all() -> [Self; 5] {
+            [
+                WidgetBlock::CpuRam,
+                WidgetBlock::SoundStrip,
+                WidgetBlock::Disks,
+                WidgetBlock::DevicesFocus,
+                WidgetBlock::MarketPick,
+            ]
+        }
+    }
+
+    #[derive(Clone)]
+    struct MarketCardItem {
+        title: String,
+        subtitle: String,
+        source: String,
+        url: String,
+    }
+
+    fn default_market_items() -> Vec<MarketCardItem> {
+        vec![
+            MarketCardItem {
+                title: "MOODFORM · Deep Focus Vol. 01".to_string(),
+                subtitle: "★ 4.9 · Founding · Local 6h + YouTube".to_string(),
+                source: "local".to_string(),
+                url: "https://www.youtube.com/@MOODFORMsound".to_string(),
+            },
+            MarketCardItem {
+                title: "Ambient Coding · Minimal Piano".to_string(),
+                subtitle: "★ 4.8 · Spotify Focus Playlist".to_string(),
+                source: "spotify".to_string(),
+                url: "https://open.spotify.com/playlist/37i9dQZF1DX4sWSpwq3LiO".to_string(),
+            },
+            MarketCardItem {
+                title: "Midnight Oud & Warm Rain".to_string(),
+                subtitle: "★ 4.9 · Anghami MENA Zen".to_string(),
+                source: "anghami".to_string(),
+                url: "https://play.anghami.com/playlist/182361868".to_string(),
+            },
+        ]
+    }
+
+    fn layout_config_path() -> PathBuf {
+        let base = env::var("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| env::temp_dir());
+        base.join("ZenPulse").join("layout.json")
+    }
+
+    fn load_layout_blocks() -> (Vec<WidgetBlock>, bool) {
+        let p = layout_config_path();
+        if let Ok(raw) = fs::read_to_string(&p) {
+            let wide = raw.contains("\"wide\":true");
+            let mut out = Vec::new();
+            for token in ["cpu_ram", "sound_strip", "disks", "devices_focus", "market_pick"] {
+                let _ = token;
+            }
+            if let Some(start) = raw.find("\"blocks\":[") {
+                let rest = &raw[start + 10..];
+                if let Some(end) = rest.find(']') {
+                    for part in rest[..end].split(',') {
+                        let k = part.trim().trim_matches('"');
+                        if let Some(b) = WidgetBlock::from_key(k) {
+                            if !out.contains(&b) {
+                                out.push(b);
+                            }
+                        }
+                    }
+                }
+            }
+            if !out.is_empty() {
+                return (out, wide);
+            }
+        }
+        (
+            vec![
+                WidgetBlock::CpuRam,
+                WidgetBlock::Disks,
+                WidgetBlock::SoundStrip,
+                WidgetBlock::DevicesFocus,
+            ],
+            false,
+        )
+    }
+
+    fn save_layout_blocks(blocks: &[WidgetBlock], wide: bool) {
+        let p = layout_config_path();
+        if let Some(dir) = p.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        let keys: Vec<String> = blocks.iter().map(|b| format!("\"{}\"", b.as_key())).collect();
+        let json = format!("{{\"wide\":{},\"blocks\":[{}]}}\n", wide, keys.join(","));
+        let _ = fs::write(&p, json);
+    }
+
+    fn spawn_market_fetch(store: std::sync::Arc<std::sync::Mutex<Vec<MarketCardItem>>>) {
+        std::thread::spawn(move || {
+            let out = std::process::Command::new("curl.exe")
+                .args(["-fsSL", "--max-time", "6", "https://maqam-pulse-relay.safy-eg.workers.dev/api/market/items"])
+                .output();
+            if let Ok(o) = out {
+                if o.status.success() {
+                    let body = String::from_utf8_lossy(&o.stdout);
+                    let mut parsed = Vec::new();
+                    for chunk in body.split("{\"id\":\"").skip(1) {
+                        let extract = |key: &str| -> String {
+                            let pat = format!("\"{key}\":\"");
+                            if let Some(i) = chunk.find(&pat) {
+                                let r = &chunk[i + pat.len()..];
+                                if let Some(j) = r.find('"') {
+                                    return r[..j].replace("\\u00b7", "·");
+                                }
+                            }
+                            String::new()
+                        };
+                        let kind = extract("kind");
+                        if kind != "soundscape" {
+                            continue;
+                        }
+                        let title = extract("title");
+                        let source = extract("source");
+                        let creator = extract("creator_handle");
+                        let url = extract("url");
+                        if !title.is_empty() && !url.is_empty() {
+                            parsed.push(MarketCardItem {
+                                title,
+                                subtitle: format!("★ 4.9 · {} · {}", creator, source.to_uppercase()),
+                                source,
+                                url,
+                            });
+                        }
+                        if parsed.len() >= 4 {
+                            break;
+                        }
+                    }
+                    if !parsed.is_empty() {
+                        if let Ok(mut guard) = store.lock() {
+                            *guard = parsed;
+                        }
+                    }
+                }
+            }
+        });
+    }
+
     struct OverlayState {
         persona: PersonaPack,
         theme: ThemePack,
@@ -627,6 +823,12 @@ mod win32_overlay {
         player: SoundscapePlayer,
         expanded: bool,
         pinned_expanded: bool,
+        wide_deck: bool,
+        active_view: ActiveView,
+        edit_mode: bool,
+        dragging_block: Option<usize>,
+        blocks: Vec<WidgetBlock>,
+        market_items: std::sync::Arc<std::sync::Mutex<Vec<MarketCardItem>>>,
         menu_open: bool,
         show_onboarding: bool,
         tracking_mouse: bool,
@@ -875,6 +1077,7 @@ try {
 
     /// Opens /market as a sleek, zero-tab, zero-address-bar 440x680 Companion Drawer
     /// docked right beside the widget (uses Win11 built-in Edge App Mode — 0 KB bloat, 0 MB idle RAM).
+    #[allow(dead_code)]
     fn open_zen_drawer_native(hwnd: HWND, url: &str) {
         let mut rect = RECT { left: 100, top: 100, right: 320, bottom: 180 };
         unsafe {
@@ -1026,10 +1229,17 @@ try {
                     player.start(soundscape.clone(), 0.14);
                 }
             }
+            let (saved_blocks, saved_wide) = load_layout_blocks();
+            let market_items = std::sync::Arc::new(std::sync::Mutex::new(default_market_items()));
+            spawn_market_fetch(std::sync::Arc::clone(&market_items));
             let first_run = !first_run_marker_path().exists();
             let open_pinned = start_pinned || first_run;
             let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-            let init_w = if open_pinned { EXPANDED_W } else { CALM_W };
+            let init_w = if open_pinned {
+                if saved_wide { WIDE_W } else { EXPANDED_W }
+            } else {
+                CALM_W
+            };
             let pos_x = (screen_w - init_w - MARGIN_RIGHT).max(16);
 
             let mut s = Self {
@@ -1046,6 +1256,12 @@ try {
                 player,
                 expanded: open_pinned,
                 pinned_expanded: open_pinned,
+                wide_deck: saved_wide,
+                active_view: if open_pinned { ActiveView::Guide } else { ActiveView::Pulse },
+                edit_mode: false,
+                dragging_block: None,
+                blocks: saved_blocks,
+                market_items,
                 menu_open: false,
                 show_onboarding: open_pinned,
                 tracking_mouse: false,
@@ -1345,12 +1561,18 @@ try {
         );
     }
 
-    unsafe fn apply_window_geometry(hwnd: HWND, s: &mut OverlayState) {
-        let (w, h) = if s.expanded {
-            (EXPANDED_W, EXPANDED_H)
-        } else {
+    fn current_window_dims(s: &OverlayState) -> (i32, i32) {
+        if !s.expanded {
             (CALM_W, CALM_H)
-        };
+        } else if s.wide_deck {
+            (WIDE_W, EXPANDED_H)
+        } else {
+            (EXPANDED_W, EXPANDED_H)
+        }
+    }
+
+    unsafe fn apply_window_geometry(hwnd: HWND, s: &mut OverlayState) {
+        let (w, h) = current_window_dims(s);
         let screen_w = GetSystemMetrics(SM_CXSCREEN);
         let x = s.pos_x.min(screen_w - w - 8).max(8);
         let y = s.pos_y.max(8);
@@ -1424,11 +1646,7 @@ try {
             return;
         }
 
-        let (w, h) = if s.expanded {
-            (EXPANDED_W, EXPANDED_H)
-        } else {
-            (CALM_W, CALM_H)
-        };
+        let (w, h) = current_window_dims(s);
 
         // Flicker-free double-buffered offscreen DC
         let mem_dc = CreateCompatibleDC(screen_hdc);
@@ -1542,7 +1760,11 @@ try {
         let mut head_rc = RECT {
             left: 98,
             top: 9,
-            right: if s.expanded { w - 34 } else { w - 16 },
+            right: if s.expanded {
+                if s.edit_mode { w - 162 } else { w - 92 }
+            } else {
+                w - 16
+            },
             bottom: 35,
         };
         let head_w = to_wide(&headline);
@@ -1553,8 +1775,45 @@ try {
         };
         let _ = DrawTextW(hdc, head_w.as_ptr(), -1, &mut head_rc, align);
 
-        // Visible OS-standard Close (×) button on top-right when expanded
+        // Top-Right Controls when expanded: [Edit] [>>/<<] [×] (or [+ Block][Done][×] in Edit Mode)
         if s.expanded {
+            SelectObject(hdc, font_sub);
+            if s.edit_mode {
+                draw_pill_btn(
+                    hdc,
+                    RECT { left: w - 156, top: 10, right: w - 92, bottom: 32 },
+                    "+ Block",
+                    surface,
+                    accent,
+                    accent,
+                );
+                draw_pill_btn(
+                    hdc,
+                    RECT { left: w - 88, top: 10, right: w - 34, bottom: 32 },
+                    "Done",
+                    accent,
+                    accent,
+                    bg,
+                );
+            } else {
+                draw_pill_btn(
+                    hdc,
+                    RECT { left: w - 86, top: 10, right: w - 60, bottom: 32 },
+                    "Edit",
+                    surface,
+                    border,
+                    muted,
+                );
+                draw_pill_btn(
+                    hdc,
+                    RECT { left: w - 56, top: 10, right: w - 32, bottom: 32 },
+                    if s.wide_deck { "<<" } else { ">>" },
+                    surface,
+                    if s.wide_deck { accent } else { border },
+                    if s.wide_deck { accent } else { fg },
+                );
+            }
+            SelectObject(hdc, font_main);
             let mut xrc = RECT { left: w - 28, top: 10, right: w - 8, bottom: 32 };
             let _ = SetTextColor(hdc, muted);
             let xw = to_wide("×");
@@ -1563,13 +1822,123 @@ try {
 
         if s.expanded {
             SelectObject(hdc, font_sub);
+            let main_x0 = if s.wide_deck { 324 } else { 14 };
+            let main_x1 = w - 14;
 
-            if s.show_onboarding {
-                // Habitable Warm Zen 3-Card Visual Guide (Miller's Law + Direct Sign In CTA)
+            // Helper: paint Native Sound & Market panel inside any rect [lx0..lx1]
+            let paint_sound_panel = |hdc: HDC, lx0: i32, lx1: i32| {
+                let lw = lx1 - lx0;
+                let b_np = CreateSolidBrush(surface);
+                let p_np = CreatePen(PS_SOLID, 1, if s.audio_enabled { accent } else { border });
+                let ob = SelectObject(hdc, b_np);
+                let op = SelectObject(hdc, p_np);
+                let _ = RoundRect(hdc, lx0, 46, lx1, 96, 12, 12);
+                SelectObject(hdc, ob);
+                SelectObject(hdc, op);
+                let _ = DeleteObject(b_np);
+                let _ = DeleteObject(p_np);
+
+                SelectObject(hdc, font_main);
+                let _ = SetTextColor(hdc, fg);
+                let np_title = match &s.soundscape {
+                    SoundscapePreset::FlowSequencer(_) | SoundscapePreset::WavFile(_) => "MOODFORM · Deep Focus Vol. 01",
+                    SoundscapePreset::BrownNoise => "Calm Brown Noise (Neuro-Safe)",
+                    SoundscapePreset::PinkNoise => "Soft Pink Noise (Gentle Flow)",
+                    SoundscapePreset::BioPerformanceMaqam => "Bio-Performance Maqam Flow",
+                    _ => "Calm Focus Soundscape",
+                };
+                let mut r_nt = RECT { left: lx0 + 10, top: 52, right: lx1 - 68, bottom: 70 };
+                let ntw = to_wide(np_title);
+                let _ = DrawTextW(hdc, ntw.as_ptr(), -1, &mut r_nt, DT_SINGLELINE | DT_LEFT);
+
+                SelectObject(hdc, font_sub);
+                let _ = SetTextColor(hdc, if s.audio_enabled { accent } else { muted });
+                let vol_pct = (s.player.volume() * 100.0).round() as i32;
+                let np_sub = if s.audio_enabled {
+                    format!("● Playing · Vol {vol_pct}% · 5s Cosine Crossfade")
+                } else {
+                    format!("Paused · Vol {vol_pct}% · Click Play")
+                };
+                let mut r_ns = RECT { left: lx0 + 10, top: 72, right: lx1 - 68, bottom: 90 };
+                let nsw = to_wide(&np_sub);
+                let _ = DrawTextW(hdc, nsw.as_ptr(), -1, &mut r_ns, DT_SINGLELINE | DT_LEFT);
+
+                draw_pill_btn(
+                    hdc,
+                    RECT { left: lx1 - 62, top: 58, right: lx1 - 8, bottom: 84 },
+                    if s.audio_enabled { "Pause" } else { "Play" },
+                    if s.audio_enabled { accent } else { bg },
+                    accent,
+                    if s.audio_enabled { bg } else { accent },
+                );
+
+                // Source Switcher Pills (y = 102..126)
+                let third = (lw - 12) / 3;
+                let is_flow = matches!(s.soundscape, SoundscapePreset::FlowSequencer(_) | SoundscapePreset::WavFile(_));
+                let is_brown = s.soundscape == SoundscapePreset::BrownNoise;
+                let is_pink = s.soundscape == SoundscapePreset::PinkNoise;
+                draw_pill_btn(hdc, RECT { left: lx0, top: 102, right: lx0 + third, bottom: 126 }, "Flow WAV", surface, if is_flow { accent } else { border }, if is_flow { accent } else { fg });
+                draw_pill_btn(hdc, RECT { left: lx0 + third + 6, top: 102, right: lx0 + third * 2 + 6, bottom: 126 }, "Brown", surface, if is_brown { warn_c } else { border }, if is_brown { warn_c } else { fg });
+                draw_pill_btn(hdc, RECT { left: lx0 + third * 2 + 12, top: 102, right: lx1, bottom: 126 }, "Pink", surface, if is_pink { accent } else { border }, if is_pink { accent } else { fg });
+
+                // Interactive Volume Bar (y = 134..152)
+                let _ = SetTextColor(hdc, muted);
+                let mut r_vl = RECT { left: lx0, top: 134, right: lx0 + 54, bottom: 152 };
+                let vlw = to_wide(&format!("Vol {vol_pct}%"));
+                let _ = DrawTextW(hdc, vlw.as_ptr(), -1, &mut r_vl, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+                draw_hairline_bar(
+                    hdc,
+                    RECT { left: lx0 + 58, top: 140, right: lx1, bottom: 147 },
+                    vol_pct as f32,
+                    surface,
+                    accent,
+                );
+
+                // Live D1 Marketplace Cards (y = 158..238)
+                let items_snap = s.market_items.lock().map(|g| g.clone()).unwrap_or_default();
+                for (idx, it) in items_snap.iter().take(2).enumerate() {
+                    let cy1 = 158 + (idx as i32) * 42;
+                    let cy2 = cy1 + 36;
+                    let bc = CreateSolidBrush(surface);
+                    let pc = CreatePen(PS_SOLID, 1, if idx == 0 { accent } else { border });
+                    let obc = SelectObject(hdc, bc);
+                    let opc = SelectObject(hdc, pc);
+                    let _ = RoundRect(hdc, lx0, cy1, lx1, cy2, 10, 10);
+                    SelectObject(hdc, obc);
+                    SelectObject(hdc, opc);
+                    let _ = DeleteObject(bc);
+                    let _ = DeleteObject(pc);
+
+                    let _ = SetTextColor(hdc, fg);
+                    let mut rt = RECT { left: lx0 + 8, top: cy1 + 4, right: lx1 - 52, bottom: cy1 + 19 };
+                    let tw = to_wide(&it.title);
+                    let _ = DrawTextW(hdc, tw.as_ptr(), -1, &mut rt, DT_SINGLELINE | DT_LEFT);
+
+                    let _ = SetTextColor(hdc, muted);
+                    let mut rs = RECT { left: lx0 + 8, top: cy1 + 19, right: lx1 - 52, bottom: cy2 - 2 };
+                    let sw = to_wide(&it.subtitle);
+                    let _ = DrawTextW(hdc, sw.as_ptr(), -1, &mut rs, DT_SINGLELINE | DT_LEFT);
+
+                    let tag = if it.source == "local" || it.source == "youtube" { "Play" } else { "Open" };
+                    draw_pill_btn(hdc, RECT { left: lx1 - 48, top: cy1 + 7, right: lx1 - 6, bottom: cy2 - 7 }, tag, bg, border, accent);
+                }
+            };
+
+            if s.wide_deck {
+                paint_sound_panel(hdc, 14, 308);
+                let p_div = CreatePen(PS_SOLID, 1, border);
+                let od = SelectObject(hdc, p_div);
+                let _ = MoveToEx(hdc, 316, 46, ptr::null_mut());
+                let _ = LineTo(hdc, 316, EXPANDED_H - 16);
+                SelectObject(hdc, od);
+                let _ = DeleteObject(p_div);
+            }
+
+            if s.active_view == ActiveView::Guide || s.show_onboarding {
                 let cards: [(&str, &str, &str, bool); 3] = [
-                    ("1", "Glance & Right-Click Anywhere", "Drag top bar to move · Right-click for themes & care", false),
+                    ("1", "3-State Morph & Reorder", "Click '>>' for Wide Deck · 'Edit' to drag-drop blocks", false),
                     ("2", "Sign In & Sync Phone / AI", "Monitor PC on mobile + ask Claude & ChatGPT live", true),
-                    ("3", "Bio-Music, Focus & Wi-Fi Rescue", "Tap [Sound] for Maqam Pulse Music synced to PC load", false),
+                    ("3", "Native Sound & Themes", "Tap [Sound] or [Themes] below — zero browser needed", false),
                 ];
                 let card_ys = [(48, 106), (114, 176), (184, 242)];
                 for (i, (num, title, desc, highlight)) in cards.iter().enumerate() {
@@ -1579,19 +1948,18 @@ try {
                     let p_card = CreatePen(PS_SOLID, 1, card_border);
                     let ob = SelectObject(hdc, b_card);
                     let op = SelectObject(hdc, p_card);
-                    let _ = RoundRect(hdc, 14, y1, w - 14, y2, 12, 12);
+                    let _ = RoundRect(hdc, main_x0, y1, main_x1, y2, 12, 12);
                     SelectObject(hdc, ob);
                     SelectObject(hdc, op);
                     let _ = DeleteObject(b_card);
                     let _ = DeleteObject(p_card);
 
-                    // Number badge circle
                     let cy = (y1 + y2) / 2;
                     let b_num = CreateSolidBrush(if *highlight { accent } else { bg });
                     let p_num = CreatePen(PS_SOLID, 1, accent);
                     let obn = SelectObject(hdc, b_num);
                     let opn = SelectObject(hdc, p_num);
-                    let _ = Ellipse(hdc, 24, cy - 12, 48, cy + 12);
+                    let _ = Ellipse(hdc, main_x0 + 10, cy - 12, main_x0 + 34, cy + 12);
                     SelectObject(hdc, obn);
                     SelectObject(hdc, opn);
                     let _ = DeleteObject(b_num);
@@ -1599,222 +1967,267 @@ try {
 
                     SelectObject(hdc, font_main);
                     let _ = SetTextColor(hdc, if *highlight { bg } else { accent });
-                    let mut r_num = RECT { left: 24, top: cy - 12, right: 48, bottom: cy + 12 };
+                    let mut r_num = RECT { left: main_x0 + 10, top: cy - 12, right: main_x0 + 34, bottom: cy + 12 };
                     let nw = to_wide(num);
                     let _ = DrawTextW(hdc, nw.as_ptr(), -1, &mut r_num, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
 
-                    // Card title + description
                     let _ = SetTextColor(hdc, if *highlight { accent } else { fg });
-                    let mut r_t = RECT { left: 58, top: y1 + 8, right: w - 20, bottom: y1 + 28 };
+                    let mut r_t = RECT { left: main_x0 + 44, top: y1 + 8, right: main_x1 - 8, bottom: y1 + 28 };
                     let tw = to_wide(title);
                     let _ = DrawTextW(hdc, tw.as_ptr(), -1, &mut r_t, DT_SINGLELINE | DT_LEFT);
 
                     SelectObject(hdc, font_sub);
                     let _ = SetTextColor(hdc, muted);
-                    let mut r_d = RECT { left: 58, top: y1 + 30, right: w - 20, bottom: y2 - 6 };
+                    let mut r_d = RECT { left: main_x0 + 44, top: y1 + 30, right: main_x1 - 8, bottom: y2 - 6 };
                     let dw = to_wide(desc);
                     let _ = DrawTextW(hdc, dw.as_ptr(), -1, &mut r_d, DT_SINGLELINE | DT_LEFT);
                 }
+            } else if s.active_view == ActiveView::Sound && !s.wide_deck {
+                paint_sound_panel(hdc, main_x0, main_x1);
+            } else if s.active_view == ActiveView::Themes {
+                let themes_grid: [(&str, &str, &str, u32, u32); 4] = [
+                    ("nile-dusk", "Nile Dusk", "Default Obsidian", 0x002A_170F, 0x00BF_D42D),
+                    ("siwa-linen", "Siwa Linen", "Daytime Stone", 0x00E6_F0F5, 0x006E_760F),
+                    ("washi-dark", "Washi Dark", "Kyoto Calm", 0x0017_191C, 0x0006_77D9),
+                    ("cairo-sand", "Cairo Sand", "Warm Brass", 0x001B_2129, 0x0087_B8E2),
+                ];
+                let gw = (main_x1 - main_x0 - 10) / 2;
+                for (i, (tid, name, sub, c_bg, c_acc)) in themes_grid.iter().enumerate() {
+                    let col = (i % 2) as i32;
+                    let row = (i / 2) as i32;
+                    let x1 = main_x0 + col * (gw + 10);
+                    let y1 = 52 + row * 94;
+                    let x2 = x1 + gw;
+                    let y2 = y1 + 84;
+                    let is_act = s.theme.id == *tid;
+                    let b_t = CreateSolidBrush(surface);
+                    let p_t = CreatePen(PS_SOLID, if is_act { 2 } else { 1 }, if is_act { accent } else { border });
+                    let ob = SelectObject(hdc, b_t);
+                    let op = SelectObject(hdc, p_t);
+                    let _ = RoundRect(hdc, x1, y1, x2, y2, 12, 12);
+                    SelectObject(hdc, ob);
+                    SelectObject(hdc, op);
+                    let _ = DeleteObject(b_t);
+                    let _ = DeleteObject(p_t);
+
+                    let bs1 = CreateSolidBrush(*c_bg);
+                    let ps1 = CreatePen(PS_SOLID, 1, border);
+                    let obs = SelectObject(hdc, bs1);
+                    let ops = SelectObject(hdc, ps1);
+                    let _ = Ellipse(hdc, x1 + 12, y1 + 16, x1 + 36, y1 + 40);
+                    SelectObject(hdc, obs);
+                    SelectObject(hdc, ops);
+                    let _ = DeleteObject(bs1);
+                    let _ = DeleteObject(ps1);
+
+                    let bs2 = CreateSolidBrush(*c_acc);
+                    let ps2 = CreatePen(PS_SOLID, 1, *c_acc);
+                    let obs2 = SelectObject(hdc, bs2);
+                    let ops2 = SelectObject(hdc, ps2);
+                    let _ = Ellipse(hdc, x1 + 26, y1 + 24, x1 + 44, y1 + 42);
+                    SelectObject(hdc, obs2);
+                    SelectObject(hdc, ops2);
+                    let _ = DeleteObject(bs2);
+                    let _ = DeleteObject(ps2);
+
+                    SelectObject(hdc, font_main);
+                    let _ = SetTextColor(hdc, if is_act { accent } else { fg });
+                    let mut rn = RECT { left: x1 + 52, top: y1 + 16, right: x2 - 8, bottom: y1 + 36 };
+                    let nw = to_wide(name);
+                    let _ = DrawTextW(hdc, nw.as_ptr(), -1, &mut rn, DT_SINGLELINE | DT_LEFT);
+
+                    SelectObject(hdc, font_sub);
+                    let _ = SetTextColor(hdc, muted);
+                    let mut rs = RECT { left: x1 + 52, top: y1 + 38, right: x2 - 8, bottom: y1 + 56 };
+                    let sw = to_wide(if is_act { "● Active" } else { sub });
+                    let _ = DrawTextW(hdc, sw.as_ptr(), -1, &mut rs, DT_SINGLELINE | DT_LEFT);
+                }
+            } else if s.edit_mode {
+                let row_h = 44;
+                for (idx, blk) in s.blocks.iter().take(4).enumerate() {
+                    let y1 = 48 + (idx as i32) * (row_h + 6);
+                    let y2 = y1 + row_h;
+                    let is_drag = s.dragging_block == Some(idx);
+                    let b_c = CreateSolidBrush(surface);
+                    let p_c = CreatePen(if is_drag { PS_SOLID } else { PS_DASH }, if is_drag { 2 } else { 1 }, if is_drag { accent } else { warn_c });
+                    let ob = SelectObject(hdc, b_c);
+                    let op = SelectObject(hdc, p_c);
+                    let _ = RoundRect(hdc, main_x0, y1, main_x1, y2, 10, 10);
+                    SelectObject(hdc, ob);
+                    SelectObject(hdc, op);
+                    let _ = DeleteObject(b_c);
+                    let _ = DeleteObject(p_c);
+
+                    SelectObject(hdc, font_main);
+                    let _ = SetTextColor(hdc, if is_drag { accent } else { warn_c });
+                    let mut rg = RECT { left: main_x0 + 10, top: y1, right: main_x0 + 30, bottom: y2 };
+                    let gw = to_wide("::");
+                    let _ = DrawTextW(hdc, gw.as_ptr(), -1, &mut rg, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+
+                    let _ = SetTextColor(hdc, fg);
+                    let mut rt = RECT { left: main_x0 + 34, top: y1, right: main_x1 - 36, bottom: y2 };
+                    let tw = to_wide(&format!("{}  (Drag ↑↓)", blk.label()));
+                    let _ = DrawTextW(hdc, tw.as_ptr(), -1, &mut rt, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+
+                    draw_pill_btn(hdc, RECT { left: main_x1 - 30, top: y1 + 10, right: main_x1 - 8, bottom: y2 - 10 }, "×", bg, border, warn_c);
+                }
             } else {
-                // 2-Column Stat Tiles
-                let b_tile = CreateSolidBrush(surface);
-                let p_tile = CreatePen(PS_SOLID, 1, border);
-                let ob2 = SelectObject(hdc, b_tile);
-                let op2 = SelectObject(hdc, p_tile);
-                let _ = RoundRect(hdc, 14, 48, 178, 108, 12, 12);
-                let _ = RoundRect(hdc, 188, 48, w - 14, 108, 12, 12);
-                SelectObject(hdc, ob2);
-                SelectObject(hdc, op2);
-                let _ = DeleteObject(b_tile);
-                let _ = DeleteObject(p_tile);
-
-                let bat = match s.battery_pct {
-                    Some(b) => format!("{:.0}% {}", b, if s.on_ac { "AC" } else { "BAT" }),
-                    None => "AC".to_string(),
-                };
-                let _ = SetTextColor(hdc, fg);
-                let mut r_cpu = RECT { left: 22, top: 54, right: 170, bottom: 72 };
-                let t_cpu = to_wide(&format!("CPU  {:.1}%  ·  {}", s.cpu_pct, bat));
-                let _ = DrawTextW(hdc, t_cpu.as_ptr(), -1, &mut r_cpu, DT_SINGLELINE | DT_LEFT);
-                draw_hairline_bar(
-                    hdc,
-                    RECT { left: 22, top: 76, right: 170, bottom: 80 },
-                    s.cpu_pct,
-                    bg,
-                    accent,
-                );
-                let _ = SetTextColor(hdc, muted);
-                let mut r_net = RECT { left: 22, top: 86, right: 170, bottom: 102 };
-                let t_net = to_wide(&s.net_label);
-                let _ = DrawTextW(hdc, t_net.as_ptr(), -1, &mut r_net, DT_SINGLELINE | DT_LEFT);
-
-                let _ = SetTextColor(hdc, fg);
-                let mut r_ram = RECT { left: 196, top: 54, right: w - 22, bottom: 72 };
-                let t_ram = to_wide(&format!("RAM  {:.1}/{:.0}G ({:.0}%)", s.ram_used_gb, s.ram_total_gb, s.ram_pct));
-                let _ = DrawTextW(hdc, t_ram.as_ptr(), -1, &mut r_ram, DT_SINGLELINE | DT_LEFT);
-                draw_hairline_bar(
-                    hdc,
-                    RECT { left: 196, top: 76, right: w - 22, bottom: 80 },
-                    s.ram_pct,
-                    bg,
-                    warn_c,
-                );
-                let _ = SetTextColor(hdc, warn_c);
-                let mut r_top = RECT { left: 196, top: 86, right: w - 22, bottom: 102 };
-                let t_top = to_wide(&s.top_ram_label);
-                let _ = DrawTextW(hdc, t_top.as_ptr(), -1, &mut r_top, DT_SINGLELINE | DT_LEFT);
-
-                // Drives
-                let mut y = 118;
-                let _ = SetTextColor(hdc, muted);
-                for (name, used, total, is_low) in s.drives.iter().take(3) {
-                    let pct = (*used / total.max(0.1)) * 100.0;
-                    let row = format!("{}  {:.0}/{:.0} GB", name, used, total);
-                    let mut rc = RECT { left: 16, top: y, right: 160, bottom: y + 16 };
-                    let rw = to_wide(&row);
-                    let _ = DrawTextW(hdc, rw.as_ptr(), -1, &mut rc, DT_SINGLELINE | DT_LEFT);
-                    let bar_color = if *is_low {
-                        s.theme.accent_alert.to_colorref()
-                    } else {
-                        accent
-                    };
-                    draw_hairline_bar(
-                        hdc,
-                        RECT { left: 162, top: y + 6, right: w - 16, bottom: y + 10 },
-                        pct,
-                        surface,
-                        bar_color,
-                    );
-                    y += 19;
-                }
-
-                // Connected Devices
-                y += 6;
-                let mut summary = format!("Devices ({}):", s.graph.len());
-                for (kind, cnt) in s.graph.count_by_kind().iter().take(3) {
-                    summary.push_str(&format!("  {} {}", cnt, kind));
-                }
-                let mut dev_rc = RECT { left: 16, top: y, right: w - 16, bottom: y + 18 };
-                let dw = to_wide(&summary);
-                let _ = SetTextColor(hdc, fg);
-                let _ = DrawTextW(hdc, dw.as_ptr(), -1, &mut dev_rc, DT_SINGLELINE | DT_LEFT);
-
-                let pomo_txt = if s.audio_enabled {
-                    let vol_pct = (s.player.volume() * 100.0).round() as u32;
-                    match &s.soundscape {
-                        SoundscapePreset::FlowSequencer(v) => {
-                            format!("Flow Sequencer ({} stems) · Vol {}% (Scroll to adjust)", v.len(), vol_pct)
-                        }
-                        SoundscapePreset::WavFile(_) => {
-                            format!("Flow Music: Zero-Seam Loop · Vol {}% (Scroll)", vol_pct)
-                        }
-                        SoundscapePreset::BioPerformanceMaqam => {
-                            let bpm = bio_music_bpm(s.normalized_load());
-                            format!("Bio-Music: {} BPM · Vol {}% (Scroll)", bpm, vol_pct)
-                        }
-                        _ => format!("Calm Noise ON · Vol {}% (Scroll to adjust)", vol_pct),
+                let mut cur_y = 48;
+                let max_y = EXPANDED_H - 52;
+                let mw = main_x1 - main_x0;
+                for blk in s.blocks.iter() {
+                    if cur_y + 34 > max_y {
+                        break;
                     }
-                } else {
-                    format!(
-                        "Focus: {} ({})  ·  MCP: Ready (R-click to Connect AI)",
-                        match s.pomodoro.phase {
-                            PomodoroPhase::Idle => "idle",
-                            PomodoroPhase::Focus => "active",
-                            PomodoroPhase::ShortBreak => "break",
-                            PomodoroPhase::Paused => "paused",
-                        },
-                        s.pomodoro.remaining_mm_ss()
-                    )
-                };
-                let mut prc = RECT { left: 16, top: y + 20, right: w - 16, bottom: y + 36 };
-                let pw = to_wide(&pomo_txt);
-                let _ = SetTextColor(hdc, muted);
-                let _ = DrawTextW(hdc, pw.as_ptr(), -1, &mut prc, DT_SINGLELINE | DT_LEFT);
+                    match blk {
+                        WidgetBlock::CpuRam => {
+                            let half = (mw - 10) / 2;
+                            let b_tile = CreateSolidBrush(surface);
+                            let p_tile = CreatePen(PS_SOLID, 1, border);
+                            let ob2 = SelectObject(hdc, b_tile);
+                            let op2 = SelectObject(hdc, p_tile);
+                            let _ = RoundRect(hdc, main_x0, cur_y, main_x0 + half, cur_y + 56, 12, 12);
+                            let _ = RoundRect(hdc, main_x0 + half + 10, cur_y, main_x1, cur_y + 56, 12, 12);
+                            SelectObject(hdc, ob2);
+                            SelectObject(hdc, op2);
+                            let _ = DeleteObject(b_tile);
+                            let _ = DeleteObject(p_tile);
+
+                            let bat = match s.battery_pct {
+                                Some(b) => format!("{:.0}% {}", b, if s.on_ac { "AC" } else { "BAT" }),
+                                None => "AC".to_string(),
+                            };
+                            let _ = SetTextColor(hdc, fg);
+                            let mut r_cpu = RECT { left: main_x0 + 8, top: cur_y + 6, right: main_x0 + half - 8, bottom: cur_y + 22 };
+                            let t_cpu = to_wide(&format!("CPU {:.0}% · {}", s.cpu_pct, bat));
+                            let _ = DrawTextW(hdc, t_cpu.as_ptr(), -1, &mut r_cpu, DT_SINGLELINE | DT_LEFT);
+                            draw_hairline_bar(hdc, RECT { left: main_x0 + 8, top: cur_y + 26, right: main_x0 + half - 8, bottom: cur_y + 30 }, s.cpu_pct, bg, accent);
+                            let _ = SetTextColor(hdc, muted);
+                            let mut r_net = RECT { left: main_x0 + 8, top: cur_y + 36, right: main_x0 + half - 8, bottom: cur_y + 52 };
+                            let t_net = to_wide(&s.net_label);
+                            let _ = DrawTextW(hdc, t_net.as_ptr(), -1, &mut r_net, DT_SINGLELINE | DT_LEFT);
+
+                            let rx = main_x0 + half + 18;
+                            let _ = SetTextColor(hdc, fg);
+                            let mut r_ram = RECT { left: rx, top: cur_y + 6, right: main_x1 - 8, bottom: cur_y + 22 };
+                            let t_ram = to_wide(&format!("RAM {:.1}/{:.0}G ({:.0}%)", s.ram_used_gb, s.ram_total_gb, s.ram_pct));
+                            let _ = DrawTextW(hdc, t_ram.as_ptr(), -1, &mut r_ram, DT_SINGLELINE | DT_LEFT);
+                            draw_hairline_bar(hdc, RECT { left: rx, top: cur_y + 26, right: main_x1 - 8, bottom: cur_y + 30 }, s.ram_pct, bg, warn_c);
+                            let _ = SetTextColor(hdc, warn_c);
+                            let mut r_top = RECT { left: rx, top: cur_y + 36, right: main_x1 - 8, bottom: cur_y + 52 };
+                            let t_top = to_wide(&s.top_ram_label);
+                            let _ = DrawTextW(hdc, t_top.as_ptr(), -1, &mut r_top, DT_SINGLELINE | DT_LEFT);
+                            cur_y += 64;
+                        }
+                        WidgetBlock::Disks => {
+                            let _ = SetTextColor(hdc, muted);
+                            for (name, used, total, is_low) in s.drives.iter().take(2) {
+                                let pct = (*used / total.max(0.1)) * 100.0;
+                                let row = format!("{} {:.0}/{:.0} GB", name, used, total);
+                                let mut rc = RECT { left: main_x0 + 2, top: cur_y, right: main_x0 + 136, bottom: cur_y + 16 };
+                                let rw = to_wide(&row);
+                                let _ = DrawTextW(hdc, rw.as_ptr(), -1, &mut rc, DT_SINGLELINE | DT_LEFT);
+                                let bar_color = if *is_low { s.theme.accent_alert.to_colorref() } else { accent };
+                                draw_hairline_bar(hdc, RECT { left: main_x0 + 140, top: cur_y + 6, right: main_x1, bottom: cur_y + 10 }, pct, surface, bar_color);
+                                cur_y += 18;
+                            }
+                            cur_y += 6;
+                        }
+                        WidgetBlock::SoundStrip => {
+                            let b_s = CreateSolidBrush(surface);
+                            let p_s = CreatePen(PS_SOLID, 1, if s.audio_enabled { accent } else { border });
+                            let obs = SelectObject(hdc, b_s);
+                            let ops = SelectObject(hdc, p_s);
+                            let _ = RoundRect(hdc, main_x0, cur_y, main_x1, cur_y + 34, 10, 10);
+                            SelectObject(hdc, obs);
+                            SelectObject(hdc, ops);
+                            let _ = DeleteObject(b_s);
+                            let _ = DeleteObject(p_s);
+
+                            let vol_pct = (s.player.volume() * 100.0).round() as u32;
+                            let lbl = if s.audio_enabled {
+                                format!("♪ Flow Active · Vol {vol_pct}% (Scroll ±5%)")
+                            } else {
+                                format!("♪ Sound Ready · Vol {vol_pct}% · Click Sound Tab")
+                            };
+                            let _ = SetTextColor(hdc, if s.audio_enabled { accent } else { fg });
+                            let mut rs = RECT { left: main_x0 + 10, top: cur_y, right: main_x1 - 10, bottom: cur_y + 34 };
+                            let sw = to_wide(&lbl);
+                            let _ = DrawTextW(hdc, sw.as_ptr(), -1, &mut rs, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+                            cur_y += 40;
+                        }
+                        WidgetBlock::DevicesFocus => {
+                            let mut summary = format!("Devices ({}):", s.graph.len());
+                            for (kind, cnt) in s.graph.count_by_kind().iter().take(3) {
+                                summary.push_str(&format!(" {} {}", cnt, kind));
+                            }
+                            let mut dev_rc = RECT { left: main_x0 + 2, top: cur_y, right: main_x1, bottom: cur_y + 16 };
+                            let dw = to_wide(&summary);
+                            let _ = SetTextColor(hdc, fg);
+                            let _ = DrawTextW(hdc, dw.as_ptr(), -1, &mut dev_rc, DT_SINGLELINE | DT_LEFT);
+
+                            let pomo_txt = format!(
+                                "Focus: {} ({}) · MCP Ready",
+                                match s.pomodoro.phase {
+                                    PomodoroPhase::Idle => "idle",
+                                    PomodoroPhase::Focus => "active",
+                                    PomodoroPhase::ShortBreak => "break",
+                                    PomodoroPhase::Paused => "paused",
+                                },
+                                s.pomodoro.remaining_mm_ss()
+                            );
+                            let mut prc = RECT { left: main_x0 + 2, top: cur_y + 18, right: main_x1, bottom: cur_y + 34 };
+                            let pw = to_wide(&pomo_txt);
+                            let _ = SetTextColor(hdc, muted);
+                            let _ = DrawTextW(hdc, pw.as_ptr(), -1, &mut prc, DT_SINGLELINE | DT_LEFT);
+                            cur_y += 40;
+                        }
+                        WidgetBlock::MarketPick => {
+                            let items_snap = s.market_items.lock().map(|g| g.clone()).unwrap_or_default();
+                            if let Some(first) = items_snap.first() {
+                                let b_m = CreateSolidBrush(surface);
+                                let p_m = CreatePen(PS_SOLID, 1, warn_c);
+                                let obm = SelectObject(hdc, b_m);
+                                let opm = SelectObject(hdc, p_m);
+                                let _ = RoundRect(hdc, main_x0, cur_y, main_x1, cur_y + 34, 10, 10);
+                                SelectObject(hdc, obm);
+                                SelectObject(hdc, opm);
+                                let _ = DeleteObject(b_m);
+                                let _ = DeleteObject(p_m);
+                                let _ = SetTextColor(hdc, warn_c);
+                                let mut rm = RECT { left: main_x0 + 10, top: cur_y, right: main_x1 - 10, bottom: cur_y + 34 };
+                                let mw_txt = to_wide(&format!("★ {}", first.title));
+                                let _ = DrawTextW(hdc, mw_txt.as_ptr(), -1, &mut rm, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+                                cur_y += 40;
+                            }
+                        }
+                    }
+                }
             }
 
-            // Clickable Rounded Pill Buttons Row (y = 252..282)
+            // Bottom Multi-View Navigation Row (y = EXPANDED_H - 44 .. EXPANDED_H - 14)
             let by1 = EXPANDED_H - 44;
             let by2 = EXPANDED_H - 14;
-            if s.show_onboarding {
-                draw_pill_btn(
-                    hdc,
-                    RECT { left: 14, top: by1, right: 230, bottom: by2 },
-                    "Sign In / Cloud Hub",
-                    surface,
-                    accent,
-                    accent,
-                );
-                draw_pill_btn(
-                    hdc,
-                    RECT { left: 238, top: by1, right: w - 14, bottom: by2 },
-                    "Got it",
-                    surface,
-                    border,
-                    fg,
-                );
+            if s.active_view == ActiveView::Guide || s.show_onboarding {
+                let split = main_x0 + (main_x1 - main_x0) * 62 / 100;
+                draw_pill_btn(hdc, RECT { left: main_x0, top: by1, right: split - 4, bottom: by2 }, "Sign In / Cloud Hub", surface, accent, accent);
+                draw_pill_btn(hdc, RECT { left: split + 4, top: by1, right: main_x1, bottom: by2 }, "Got it", surface, border, fg);
             } else {
-            let focus_lbl = if s.pomodoro.phase == PomodoroPhase::Focus { "Pause" } else { "Focus" };
-            let audio_lbl = if !s.audio_enabled {
-                "Sound"
-            } else if matches!(
-                s.soundscape,
-                SoundscapePreset::FlowSequencer(_) | SoundscapePreset::WavFile(_)
-            ) {
-                "Flow ON"
-            } else if s.soundscape == SoundscapePreset::BioPerformanceMaqam {
-                "Pulse ON"
-            } else {
-                "Brown ON"
-            };
-            let theme_lbl = match s.theme.id.as_str() {
-                "nile-dusk" => "Nile >",
-                "siwa-linen" => "Siwa >",
-                "washi-dark" => "Washi >",
-                _ => "Cairo >",
-            };
-            let pin_lbl = if s.pinned_expanded { "Pinned" } else { "Pin Open" };
-            let guide_lbl = "Guide";
-
-            draw_pill_btn(
-                hdc,
-                RECT { left: 14, top: by1, right: 76, bottom: by2 },
-                focus_lbl,
-                surface,
-                if s.pomodoro.phase == PomodoroPhase::Focus { accent } else { border },
-                accent,
-            );
-            draw_pill_btn(
-                hdc,
-                RECT { left: 82, top: by1, right: 154, bottom: by2 },
-                audio_lbl,
-                surface,
-                if s.audio_enabled { accent } else { border },
-                fg,
-            );
-            draw_pill_btn(
-                hdc,
-                RECT { left: 160, top: by1, right: 222, bottom: by2 },
-                theme_lbl,
-                surface,
-                border,
-                fg,
-            );
-            draw_pill_btn(
-                hdc,
-                RECT { left: 228, top: by1, right: 296, bottom: by2 },
-                pin_lbl,
-                surface,
-                if s.pinned_expanded { warn_c } else { border },
-                if s.pinned_expanded { warn_c } else { fg },
-            );
-            draw_pill_btn(
-                hdc,
-                RECT { left: 302, top: by1, right: w - 14, bottom: by2 },
-                guide_lbl,
-                surface,
-                border,
-                accent,
-            );
+                let bw = (main_x1 - main_x0 - 24) / 5;
+                let tabs: [(&str, bool, bool); 5] = [
+                    ("Pulse", s.active_view == ActiveView::Pulse, false),
+                    (if s.audio_enabled { "Sound ●" } else { "Sound" }, s.active_view == ActiveView::Sound || s.wide_deck, false),
+                    ("Themes", s.active_view == ActiveView::Themes, false),
+                    (if s.pomodoro.phase == PomodoroPhase::Focus { "Pause" } else { "Focus" }, s.pomodoro.phase == PomodoroPhase::Focus, true),
+                    ("Guide", s.active_view == ActiveView::Guide, false),
+                ];
+                for (i, (lbl, is_act, is_warm)) in tabs.iter().enumerate() {
+                    let bx1 = main_x0 + (i as i32) * (bw + 6);
+                    let bx2 = if i == 4 { main_x1 } else { bx1 + bw };
+                    let bcol = if *is_act { if *is_warm { warn_c } else { accent } } else { border };
+                    let tcol = if *is_act { if *is_warm { warn_c } else { accent } } else { fg };
+                    draw_pill_btn(hdc, RECT { left: bx1, top: by1, right: bx2, bottom: by2 }, lbl, surface, bcol, tcol);
+                }
             }
         }
 
@@ -2326,14 +2739,18 @@ try {
 
         // Pos 9: Studio, Guide & Help submenu + Pos 10: Exit
         let sub_help = CreatePopupMenu();
-        add_to(sub_help, CMD_STUDIO, "Open Theme && Charm Studio");
+        add_to(sub_help, CMD_STUDIO, "Open Themes Gallery (Inside Widget)");
         set_menu_bmp(sub_help, 0, make_menu_icon(3, warm));
+        add_to(sub_help, CMD_EDIT_LAYOUT, "Customize Layout (Drag && Drop Blocks)");
+        set_menu_bmp(sub_help, 1, make_menu_icon(8, teal));
+        add_to(sub_help, CMD_TOGGLE_WIDE, "Toggle Wide Deck (Compact <-> Expanded)");
+        set_menu_bmp(sub_help, 2, make_menu_icon(1, silver));
         add_to(sub_help, CMD_GUIDE, "Show Quick Guide Inside Card");
-        set_menu_bmp(sub_help, 1, make_menu_icon(6, silver));
-        add_to(sub_help, CMD_CHECK_UPDATE, "Check for Updates (v1.5.0 · 1-Click SHA256)");
-        set_menu_bmp(sub_help, 2, make_menu_icon(14, teal));
+        set_menu_bmp(sub_help, 3, make_menu_icon(6, silver));
+        add_to(sub_help, CMD_CHECK_UPDATE, "Check for Updates (v1.6.0 · 1-Click SHA256)");
+        set_menu_bmp(sub_help, 4, make_menu_icon(14, teal));
         add_to(sub_help, CMD_HELP, "Help, Shortcuts && Support");
-        set_menu_bmp(sub_help, 3, make_menu_icon(15, silver));
+        set_menu_bmp(sub_help, 5, make_menu_icon(15, silver));
         add_sub(hmenu, sub_help, "Studio, Guide && Help");
         set_menu_bmp(hmenu, 9, make_menu_icon(6, silver));
         add_to(hmenu, CMD_EXIT, "Exit Maqam Pulse");
@@ -2363,7 +2780,18 @@ try {
             return;
         }
         if cmd == CMD_STUDIO {
-            open_zen_drawer_native(hwnd, "https://maqam-pulse-relay.safy-eg.workers.dev/market?drawer=1&tab=theme");
+            STATE.with(|cell| {
+                if let Some(s) = cell.borrow_mut().as_mut() {
+                    capture_current_pos(hwnd, s);
+                    s.pinned_expanded = true;
+                    s.expanded = true;
+                    s.show_onboarding = false;
+                    s.edit_mode = false;
+                    s.active_view = ActiveView::Themes;
+                    apply_window_geometry(hwnd, s);
+                }
+            });
+            let _ = InvalidateRect(hwnd, ptr::null(), 0);
             return;
         }
         if cmd == CMD_MCP_SETUP {
@@ -2392,7 +2820,55 @@ try {
             return;
         }
         if cmd == CMD_OPEN_MARKET {
-            open_zen_drawer_native(hwnd, "https://maqam-pulse-relay.safy-eg.workers.dev/market?drawer=1");
+            STATE.with(|cell| {
+                if let Some(s) = cell.borrow_mut().as_mut() {
+                    capture_current_pos(hwnd, s);
+                    s.pinned_expanded = true;
+                    s.expanded = true;
+                    s.show_onboarding = false;
+                    s.edit_mode = false;
+                    s.active_view = ActiveView::Sound;
+                    apply_window_geometry(hwnd, s);
+                }
+            });
+            let _ = InvalidateRect(hwnd, ptr::null(), 0);
+            return;
+        }
+        if cmd == CMD_OPEN_WEB_MARKET {
+            open_url_native(hwnd, "https://maqam-pulse-relay.safy-eg.workers.dev/market");
+            return;
+        }
+        if cmd == CMD_TOGGLE_WIDE {
+            STATE.with(|cell| {
+                if let Some(s) = cell.borrow_mut().as_mut() {
+                    capture_current_pos(hwnd, s);
+                    s.pinned_expanded = true;
+                    s.expanded = true;
+                    s.wide_deck = !s.wide_deck;
+                    save_layout_blocks(&s.blocks, s.wide_deck);
+                    apply_window_geometry(hwnd, s);
+                }
+            });
+            let _ = InvalidateRect(hwnd, ptr::null(), 0);
+            return;
+        }
+        if cmd == CMD_EDIT_LAYOUT {
+            STATE.with(|cell| {
+                if let Some(s) = cell.borrow_mut().as_mut() {
+                    capture_current_pos(hwnd, s);
+                    s.pinned_expanded = true;
+                    s.expanded = true;
+                    s.show_onboarding = false;
+                    s.active_view = ActiveView::Pulse;
+                    s.edit_mode = !s.edit_mode;
+                    s.dragging_block = None;
+                    if !s.edit_mode {
+                        save_layout_blocks(&s.blocks, s.wide_deck);
+                    }
+                    apply_window_geometry(hwnd, s);
+                }
+            });
+            let _ = InvalidateRect(hwnd, ptr::null(), 0);
             return;
         }
 
@@ -2549,25 +3025,103 @@ try {
             WM_LBUTTONDOWN => {
                 let x = (l_param & 0xFFFF) as i16 as i32;
                 let y = ((l_param >> 16) & 0xFFFF) as i16 as i32;
+                let (w, _h) = STATE.with(|c| c.borrow().as_ref().map(current_window_dims).unwrap_or((CALM_W, CALM_H)));
                 let is_close_x = STATE.with(|c| {
-                    c.borrow()
-                        .as_ref()
-                        .map(|s| s.expanded && x >= EXPANDED_W - 32 && y <= 34)
-                        .unwrap_or(false)
+                    c.borrow().as_ref().map(|s| s.expanded && x >= w - 30 && y <= 34).unwrap_or(false)
                 });
                 if is_close_x {
-                    // OS-standard widget UX: `×` hides cleanly to System Tray (1 click restores it!)
                     let _ = ShowWindow(hwnd, SW_HIDE);
                     return 0;
                 }
-                let is_button_row = STATE.with(|c| {
-                    c.borrow()
-                        .as_ref()
-                        .map(|s| s.expanded && y >= EXPANDED_H - 48)
-                        .unwrap_or(false)
+                // Check if clicking interactive controls (top-right buttons, bottom tabs, Sound/Themes view, or Edit Mode drag!)
+                let mut handled_interactive = false;
+                let mut need_geom = false;
+                let mut need_paint = false;
+                STATE.with(|c| {
+                    if let Some(s) = c.borrow_mut().as_mut() {
+                        if !s.expanded {
+                            return;
+                        }
+                        let main_x0 = if s.wide_deck { 324 } else { 14 };
+                        let main_x1 = w - 14;
+                        // Top-right buttons
+                        if y <= 34 && x >= w - 160 {
+                            handled_interactive = true;
+                            if s.edit_mode {
+                                if x >= w - 158 && x <= w - 90 {
+                                    // + Block: add next missing block
+                                    if let Some(missing) = WidgetBlock::all().into_iter().find(|b| !s.blocks.contains(b)) {
+                                        s.blocks.push(missing);
+                                        save_layout_blocks(&s.blocks, s.wide_deck);
+                                        s.status_text = format!("Added: {}", missing.label());
+                                    } else {
+                                        s.status_text = "All blocks already added ✓".to_string();
+                                    }
+                                    need_paint = true;
+                                } else if x >= w - 88 && x < w - 30 {
+                                    s.edit_mode = false;
+                                    s.dragging_block = None;
+                                    save_layout_blocks(&s.blocks, s.wide_deck);
+                                    s.status_text = "Layout saved & locked ✓".to_string();
+                                    need_paint = true;
+                                }
+                            } else if x >= w - 88 && x <= w - 58 {
+                                s.edit_mode = true;
+                                s.show_onboarding = false;
+                                s.active_view = ActiveView::Pulse;
+                                s.pinned_expanded = true;
+                                s.status_text = "Edit Mode — Drag blocks ↑↓".to_string();
+                                need_paint = true;
+                            } else if x >= w - 58 && x < w - 30 {
+                                capture_current_pos(hwnd, s);
+                                s.wide_deck = !s.wide_deck;
+                                s.pinned_expanded = true;
+                                save_layout_blocks(&s.blocks, s.wide_deck);
+                                need_geom = true;
+                                need_paint = true;
+                            }
+                            return;
+                        }
+                        // Edit Mode: Drag & Drop or Remove (x) on blocks
+                        if s.edit_mode && x >= main_x0 && x <= main_x1 && (46..EXPANDED_H - 48).contains(&y) {
+                            handled_interactive = true;
+                            let idx = ((y - 48) / 50).max(0) as usize;
+                            if idx < s.blocks.len() && idx < 4 {
+                                if x >= main_x1 - 34 {
+                                    if s.blocks.len() > 1 {
+                                        s.blocks.remove(idx);
+                                        save_layout_blocks(&s.blocks, s.wide_deck);
+                                        need_paint = true;
+                                    }
+                                } else {
+                                    s.dragging_block = Some(idx);
+                                    need_paint = true;
+                                }
+                            }
+                            return;
+                        }
+                        // Interactive regions (don't hijack into window drag)
+                        let in_sound_wing = s.wide_deck && x <= 312 && (44..EXPANDED_H - 12).contains(&y);
+                        let in_interactive_view = s.active_view == ActiveView::Sound
+                            || s.active_view == ActiveView::Themes
+                            || s.active_view == ActiveView::Guide
+                            || s.show_onboarding;
+                        if y >= EXPANDED_H - 48 || in_sound_wing || (in_interactive_view && y >= 44) {
+                            handled_interactive = true;
+                        }
+                    }
                 });
-                if !is_button_row {
-                    // Drag the capsule smoothly anywhere on any monitor!
+                if need_geom {
+                    STATE.with(|c| {
+                        if let Some(s) = c.borrow_mut().as_mut() {
+                            apply_window_geometry(hwnd, s);
+                        }
+                    });
+                }
+                if need_paint {
+                    let _ = InvalidateRect(hwnd, ptr::null(), 0);
+                }
+                if !handled_interactive {
                     let _ = ReleaseCapture();
                     let _ = SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
                     STATE.with(|c| {
@@ -2581,49 +3135,138 @@ try {
             WM_LBUTTONUP => {
                 let x = (l_param & 0xFFFF) as i16 as i32;
                 let y = ((l_param >> 16) & 0xFFFF) as i16 as i32;
+                let (w, _h) = STATE.with(|c| c.borrow().as_ref().map(current_window_dims).unwrap_or((CALM_W, CALM_H)));
                 let mut changed = false;
-                let mut open_cloud_app = false;
+                let mut open_url: Option<String> = None;
                 STATE.with(|cell| {
                     if let Some(s) = cell.borrow_mut().as_mut() {
-                        if s.expanded && s.show_onboarding {
-                            if (114..=176).contains(&y) || (y >= EXPANDED_H - 48 && x < 234) {
-                                open_cloud_app = true;
-                            } else if y >= EXPANDED_H - 48 && x >= 234 {
+                        if !s.expanded {
+                            return;
+                        }
+                        if s.dragging_block.is_some() {
+                            s.dragging_block = None;
+                            save_layout_blocks(&s.blocks, s.wide_deck);
+                            changed = true;
+                            return;
+                        }
+                        let main_x0 = if s.wide_deck { 324 } else { 14 };
+                        let main_x1 = w - 14;
+
+                        // Helper: handle click inside Sound & Market panel [lx0..lx1]
+                        let handle_sound_click = |s: &mut OverlayState, lx0: i32, lx1: i32, cx: i32, cy: i32, open_url: &mut Option<String>| -> bool {
+                            let lw = lx1 - lx0;
+                            if (50..=92).contains(&cy) && cx >= lx1 - 68 {
+                                s.toggle_audio();
+                                return true;
+                            }
+                            if (100..=128).contains(&cy) {
+                                let third = (lw - 12) / 3;
+                                if cx < lx0 + third + 3 {
+                                    s.start_flow_sequencer();
+                                } else if cx < lx0 + third * 2 + 9 {
+                                    s.set_source(SoundscapePreset::BrownNoise);
+                                } else {
+                                    s.set_source(SoundscapePreset::PinkNoise);
+                                }
+                                return true;
+                            }
+                            if (130..=154).contains(&cy) && cx >= lx0 + 54 {
+                                let ratio = ((cx - (lx0 + 58)) as f32 / ((lx1 - (lx0 + 58)).max(1) as f32)).clamp(0.05, 1.0);
+                                s.player.set_volume(ratio);
+                                return true;
+                            }
+                            if (156..=236).contains(&cy) {
+                                let idx = ((cy - 158) / 42).max(0) as usize;
+                                let item = s.market_items.lock().ok().and_then(|g| g.get(idx).cloned());
+                                if let Some(it) = item {
+                                    if it.source == "local" || it.source == "youtube" {
+                                        s.start_flow_sequencer();
+                                        s.status_text = format!("Playing: {}", it.title);
+                                    } else {
+                                        *open_url = Some(it.url);
+                                    }
+                                    return true;
+                                }
+                            }
+                            false
+                        };
+
+                        if s.wide_deck && x <= 312 && (44..EXPANDED_H - 12).contains(&y) {
+                            if handle_sound_click(s, 14, 308, x, y, &mut open_url) {
+                                changed = true;
+                            }
+                            return;
+                        }
+
+                        if s.active_view == ActiveView::Guide || s.show_onboarding {
+                            let split = main_x0 + (main_x1 - main_x0) * 62 / 100;
+                            if (114..=176).contains(&y) || (y >= EXPANDED_H - 48 && x >= main_x0 && x < split) {
+                                open_url = Some(cloud_sign_in_url());
+                            } else if y >= EXPANDED_H - 48 && x >= split {
                                 mark_onboarded();
                                 s.show_onboarding = false;
+                                s.active_view = ActiveView::Pulse;
                                 changed = true;
                             }
-                        } else if s.expanded && y >= EXPANDED_H - 48 {
-                            if x < 82 {
+                            return;
+                        }
+
+                        if y >= EXPANDED_H - 48 && x >= main_x0 {
+                            let bw = (main_x1 - main_x0 - 24) / 5;
+                            let rel = x - main_x0;
+                            if rel < bw + 3 {
+                                s.active_view = ActiveView::Pulse;
+                                s.show_onboarding = false;
+                                changed = true;
+                            } else if rel < (bw + 6) * 2 {
+                                if s.wide_deck {
+                                    s.toggle_audio();
+                                } else {
+                                    s.active_view = ActiveView::Sound;
+                                    s.edit_mode = false;
+                                }
+                                changed = true;
+                            } else if rel < (bw + 6) * 3 {
+                                s.active_view = ActiveView::Themes;
+                                s.edit_mode = false;
+                                changed = true;
+                            } else if rel < (bw + 6) * 4 {
                                 s.toggle_pomodoro();
                                 changed = true;
-                            } else if x < 162 {
-                                s.toggle_audio();
-                                changed = true;
-                            } else if x < 228 {
-                                let next = match s.theme.id.as_str() {
-                                    "nile-dusk" => "siwa-linen",
-                                    "siwa-linen" => "washi-dark",
-                                    "washi-dark" => "cairo-sand",
-                                    _ => "nile-dusk",
-                                };
-                                s.set_theme(next);
-                                apply_dwm_luxury_surface(hwnd, &s.theme);
-                                changed = true;
-                            } else if x < 298 {
-                                s.pinned_expanded = !s.pinned_expanded;
-                                record_ui_interaction("ui_pin");
-                                changed = true;
                             } else {
+                                s.active_view = ActiveView::Guide;
                                 s.show_onboarding = true;
+                                s.edit_mode = false;
                                 changed = true;
                             }
+                            return;
+                        }
+
+                        if s.active_view == ActiveView::Sound && !s.wide_deck && y >= 44 {
+                            if handle_sound_click(s, main_x0, main_x1, x, y, &mut open_url) {
+                                changed = true;
+                            }
+                            return;
+                        }
+
+                        if s.active_view == ActiveView::Themes && (48..=240).contains(&y) && x >= main_x0 {
+                            let mid_x = (main_x0 + main_x1) / 2;
+                            let col = if x < mid_x { 0 } else { 1 };
+                            let row = if y < 142 { 0 } else { 1 };
+                            let tid = match (row, col) {
+                                (0, 0) => "nile-dusk",
+                                (0, 1) => "siwa-linen",
+                                (1, 0) => "washi-dark",
+                                _ => "cairo-sand",
+                            };
+                            s.set_theme(tid);
+                            apply_dwm_luxury_surface(hwnd, &s.theme);
+                            changed = true;
                         }
                     }
                 });
-                if open_cloud_app {
-                    let url = cloud_sign_in_url();
-                    open_url_native(hwnd, &url);
+                if let Some(u) = open_url {
+                    open_url_native(hwnd, &u);
                 }
                 if changed {
                     let _ = InvalidateRect(hwnd, ptr::null(), 0);
@@ -2648,9 +3291,22 @@ try {
                 0
             }
             WM_MOUSEMOVE => {
-                let mut need_resize = false;
+                let y = ((l_param >> 16) & 0xFFFF) as i16 as i32;
+                let mut need_repaint = false;
                 STATE.with(|cell| {
                     if let Some(s) = cell.borrow_mut().as_mut() {
+                        if let Some(from) = s.dragging_block {
+                            if s.edit_mode && !s.blocks.is_empty() {
+                                let max_idx = s.blocks.len().min(4) - 1;
+                                let to = (((y - 48) / 50).clamp(0, max_idx as i32)) as usize;
+                                if to != from {
+                                    s.blocks.swap(from, to);
+                                    s.dragging_block = Some(to);
+                                    need_repaint = true;
+                                }
+                            }
+                            return;
+                        }
                         if !s.tracking_mouse {
                             let mut tme = TRACKMOUSEEVENT {
                                 cb_size: mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -2666,11 +3322,11 @@ try {
                             s.expanded = true;
                             sync_quiet_fade(hwnd, s);
                             apply_window_geometry(hwnd, s);
-                            need_resize = true;
+                            need_repaint = true;
                         }
                     }
                 });
-                if need_resize {
+                if need_repaint {
                     let _ = InvalidateRect(hwnd, ptr::null(), 0);
                 }
                 0
