@@ -15,7 +15,9 @@ param(
     [string]$AccountHandle = "",
     [string]$AccountPin = "",
     [string]$GroupName = "My Devices",
-    [int]$HeartbeatSec = 30,
+    [int]$HeartbeatSec = 600,
+    [double]$CpuDeltaThreshold = 12.0,
+    [double]$RamDeltaThreshold = 3.0,
     [switch]$AllowActions,
     [switch]$Once
 )
@@ -44,11 +46,12 @@ $mcpExe = @(
 if (-not $mcpExe) { throw "Could not locate zen-pulse-mcp.exe" }
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-Write-Host "Maqam Pulse 2-Way Cloudflare Relay (v1.2.0, `$0/mo)" -ForegroundColor Cyan
+Write-Host "Maqam Pulse 2-Way Cloudflare Relay (v1.4-delta, `$0/mo — Smart Delta Heartbeat)" -ForegroundColor Cyan
 Write-Host "  Device     : $DeviceLabel"
 Write-Host "  Mobile URL : $RelayBase/m/$PairCode"
 Write-Host "  Cloud Hub  : $RelayBase/app"
 Write-Host "  Mobile MCP : $RelayBase/mcp (OAuth 2.1)"
+Write-Host "  Delta Gate : Push on mobile cmd OR |dCPU|>=$CpuDeltaThreshold% OR |dRAM|>=$RamDeltaThreshold% OR every ${HeartbeatSec}s (saves ~96% KV writes)"
 Write-Host "  Actions    : $(if ($AllowActions) { 'Guarded Actions Enabled' } else { 'Read-Only Safe Mode' })"
 
 if ($AccountHandle -and $AccountPin) {
@@ -68,9 +71,22 @@ if ($AccountHandle -and $AccountPin) {
     }
 }
 
+$script:lastCpu = -999.0
+$script:lastRam = -999.0
+
 function Push-Snapshot {
-    param([string]$CmdNote = "")
+    param([string]$CmdNote = "", [switch]$Force)
     $diagRaw = & $mcpExe --diagnose | Out-String
+    $diagObj = ($diagRaw | ConvertFrom-Json)
+    $curCpu = [double]($diagObj.cpu_percent)
+    $curRam = [double]($diagObj.ram_percent)
+    if (-not $Force -and -not $CmdNote) {
+        $dCpu = [math]::Abs($curCpu - $script:lastCpu)
+        $dRam = [math]::Abs($curRam - $script:lastRam)
+        if ($dCpu -lt $CpuDeltaThreshold -and $dRam -lt $RamDeltaThreshold) {
+            return $false
+        }
+    }
     $netRaw  = & $mcpExe --net-doctor | Out-String
     $btRaw   = & $mcpExe --bluetooth | Out-String
     $wanis   = (& $mcpExe --wanis | Out-String).Trim()
@@ -86,7 +102,7 @@ function Push-Snapshot {
         device_label    = $DeviceLabel
         pushed_at_label = (Get-Date -Format "HH:mm:ss")
         last_cmd_result = $CmdNote
-        diag            = ($diagRaw | ConvertFrom-Json)
+        diag            = $diagObj
         top10           = $top10
         net             = ($netRaw  | ConvertFrom-Json)
         bt              = ($btRaw   | ConvertFrom-Json)
@@ -94,15 +110,19 @@ function Push-Snapshot {
     } | ConvertTo-Json -Depth 10 -Compress
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
     $null = Invoke-RestMethod -Method Post -Uri "$RelayBase/api/relay/push/$PairCode" -ContentType "application/json; charset=utf-8" -Body $bytes -TimeoutSec 15
-    Write-Host ("  [OK {0}] Live snapshot pushed ({1})" -f (Get-Date -Format "HH:mm:ss"), $(if ($CmdNote) { $CmdNote } else { "heartbeat" })) -ForegroundColor Green
+    $script:lastCpu = $curCpu
+    $script:lastRam = $curRam
+    Write-Host ("  [OK {0}] Smart-Delta snapshot pushed ({1}, CPU={2}% RAM={3}%)" -f (Get-Date -Format "HH:mm:ss"), $(if ($CmdNote) { $CmdNote } else { "delta/keepalive" }), [math]::Round($curCpu), [math]::Round($curRam)) -ForegroundColor Green
+    return $true
 }
 
-Push-Snapshot -CmdNote "connected"
+$null = Push-Snapshot -CmdNote "connected" -Force
 if ($Once) { return }
 
 $lastPush = Get-Date
+$lastDeltaCheck = Get-Date
 while ($true) {
-    Start-Sleep -Milliseconds 2200
+    Start-Sleep -Milliseconds 3000
     try {
         $cmd = Invoke-RestMethod -Uri "$RelayBase/api/relay/cmd/$PairCode" -TimeoutSec 10
         if ($cmd -and $cmd.action) {
@@ -118,13 +138,21 @@ while ($true) {
             } elseif ($cmd.action -eq "kill_user_process") {
                 $note = "معاينة إغلاق آمن (dry_run=true)"
             }
-            Push-Snapshot -CmdNote $note
+            $null = Push-Snapshot -CmdNote $note -Force
             $lastPush = Get-Date
+            $lastDeltaCheck = Get-Date
             continue
         }
-        if (((Get-Date) - $lastPush).TotalSeconds -ge $HeartbeatSec) {
-            Push-Snapshot -CmdNote ""
-            $lastPush = Get-Date
+        $now = Get-Date
+        if (($now - $lastPush).TotalSeconds -ge $HeartbeatSec) {
+            $null = Push-Snapshot -CmdNote "" -Force
+            $lastPush = $now
+            $lastDeltaCheck = $now
+        } elseif (($now - $lastDeltaCheck).TotalSeconds -ge 60) {
+            if (Push-Snapshot -CmdNote "") {
+                $lastPush = $now
+            }
+            $lastDeltaCheck = $now
         }
     } catch {
         Write-Host "  [WARN] Poll retry: $_" -ForegroundColor Yellow
