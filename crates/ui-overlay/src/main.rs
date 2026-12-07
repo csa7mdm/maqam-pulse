@@ -830,6 +830,8 @@ mod win32_overlay {
         dragging_block: Option<usize>,
         blocks: Vec<WidgetBlock>,
         market_items: std::sync::Arc<std::sync::Mutex<Vec<MarketCardItem>>>,
+        active_track_idx: usize,
+        sound_list_mode: u8, // 0 = Playlist (active tracks), 1 = Online Market (D1)
         menu_open: bool,
         show_onboarding: bool,
         tracking_mouse: bool,
@@ -1293,6 +1295,8 @@ try {
                 dragging_block: None,
                 blocks: saved_blocks,
                 market_items,
+                active_track_idx: 0,
+                sound_list_mode: 0,
                 menu_open: false,
                 show_onboarding: open_pinned,
                 tracking_mouse: false,
@@ -1337,9 +1341,16 @@ try {
         }
 
         fn start_flow_sequencer(&mut self) {
-            let wavs = list_cached_flow_wavs();
+            self.play_playlist_track(self.active_track_idx);
+        }
+
+        fn play_playlist_track(&mut self, idx: usize) {
+            let mut wavs = list_cached_flow_wavs();
             let vol = self.player.volume().clamp(0.10, 1.0);
             if !wavs.is_empty() {
+                let target = idx % wavs.len();
+                self.active_track_idx = target;
+                wavs.rotate_left(target);
                 self.soundscape = SoundscapePreset::FlowSequencer(wavs);
                 self.audio_enabled = true;
                 self.player.start(self.soundscape.clone(), vol);
@@ -1946,20 +1957,39 @@ try {
                 }
                 let _ = DeleteObject(b_ic);
 
-                // Clean 2-Line Poetic Title (Zero DSP Jargon, DT_END_ELLIPSIS)
+                // Clean 2-Line Poetic Title (shows actual active Playlist track!)
+                let cached_wavs = list_cached_flow_wavs();
+                let pretty_track_name = |p: &std::path::Path| -> String {
+                    let stem = p.file_stem().and_then(|x| x.to_str()).unwrap_or("Flow Track");
+                    stem.replace(['-', '_'], " ")
+                        .split_whitespace()
+                        .map(|w| {
+                            let mut cs = w.chars();
+                            match cs.next() {
+                                None => String::new(),
+                                Some(f) => f.to_uppercase().collect::<String>() + cs.as_str(),
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                };
                 SelectObject(hdc, font_main);
                 let _ = SetTextColor(hdc, fg);
-                let (np_title, np_sub) = match &s.soundscape {
+                let (np_title, np_sub): (String, &str) = match &s.soundscape {
                     SoundscapePreset::FlowSequencer(_) | SoundscapePreset::WavFile(_) => {
-                        ("Deep Focus Vol. 01", "MOODFORM · Seamless Flow")
+                        let t = cached_wavs
+                            .get(s.active_track_idx)
+                            .map(|p| pretty_track_name(p))
+                            .unwrap_or_else(|| "Deep Focus Vol. 01".to_string());
+                        (t, "MOODFORM · Seamless Playlist")
                     }
-                    SoundscapePreset::BrownNoise => ("Warm Brown Noise", "Neuro-Safe · Deep Calm"),
-                    SoundscapePreset::PinkNoise => ("Soft Pink Noise", "Gentle Ambient Layer"),
-                    SoundscapePreset::BioPerformanceMaqam => ("Maqam Bio-Flow", "Living Calm Harmony"),
-                    _ => ("Calm Focus Sanctuary", "Maqam Pulse Audio"),
+                    SoundscapePreset::BrownNoise => ("Warm Brown Noise".to_string(), "Neuro-Safe · Deep Calm"),
+                    SoundscapePreset::PinkNoise => ("Soft Pink Noise".to_string(), "Gentle Ambient Layer"),
+                    SoundscapePreset::BioPerformanceMaqam => ("Maqam Bio-Flow".to_string(), "Living Calm Harmony"),
+                    _ => ("Calm Focus Sanctuary".to_string(), "Maqam Pulse Audio"),
                 };
                 let mut r_nt = RECT { left: lx0 + 48, top: 52, right: lx1 - 4, bottom: 70 };
-                let ntw = to_wide(np_title);
+                let ntw = to_wide(&np_title);
                 let _ = DrawTextW(hdc, ntw.as_ptr(), -1, &mut r_nt, DT_SINGLELINE | DT_LEFT | DT_END_ELLIPSIS);
 
                 SelectObject(hdc, font_sub);
@@ -2058,58 +2088,107 @@ try {
                     let _ = DrawTextW(hdc, sw.as_ptr(), -1, &mut rs, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
                 }
 
-                // 4. Quiet Borderless Curated Sanctuary Rows (y = 162..246)
-                let _ = SetTextColor(hdc, muted);
-                let mut rk = RECT { left: lx0 + 4, top: 160, right: lx1, bottom: 174 };
-                let kw = to_wide("CURATED SANCTUARY");
-                let _ = DrawTextW(hdc, kw.as_ptr(), -1, &mut rk, DT_SINGLELINE | DT_LEFT);
+                // 4. Interactive Playlist / Online Market Switcher Header (y = 158..174)
+                let _ = SetTextColor(hdc, if s.sound_list_mode == 0 { zen_teal } else { muted });
+                let mut r_pl = RECT { left: lx0 + 4, top: 158, right: lx0 + 96, bottom: 174 };
+                let plw = to_wide(&format!("Playlist ({})", cached_wavs.len()));
+                let _ = DrawTextW(hdc, plw.as_ptr(), -1, &mut r_pl, DT_SINGLELINE | DT_LEFT);
 
-                let items_snap = s.market_items.lock().map(|g| g.clone()).unwrap_or_default();
-                for (idx, it) in items_snap.iter().take(2).enumerate() {
-                    let cy1 = 178 + (idx as i32) * 38;
-                    let cy2 = cy1 + 34;
-                    if idx == 0 {
-                        let bc = CreateSolidBrush(zen_row_bg);
-                        let pc = CreatePen(PS_SOLID, 1, zen_row_bg);
-                        let obc = SelectObject(hdc, bc);
-                        let opc = SelectObject(hdc, pc);
-                        let _ = RoundRect(hdc, lx0, cy1, lx1, cy2, 10, 10);
-                        SelectObject(hdc, obc);
-                        SelectObject(hdc, opc);
-                        let _ = DeleteObject(bc);
-                        let _ = DeleteObject(pc);
+                let _ = SetTextColor(hdc, if s.sound_list_mode == 1 { zen_teal } else { muted });
+                let mut r_mk = RECT { left: lx0 + 98, top: 158, right: lx0 + 188, bottom: 174 };
+                let mkw = to_wide("Market (D1)");
+                let _ = DrawTextW(hdc, mkw.as_ptr(), -1, &mut r_mk, DT_SINGLELINE | DT_LEFT);
+
+                let _ = SetTextColor(hdc, warn_c);
+                let mut r_om = RECT { left: lx1 - 74, top: 158, right: lx1 - 2, bottom: 174 };
+                let omw = to_wide("Online ↗");
+                let _ = DrawTextW(hdc, omw.as_ptr(), -1, &mut r_om, DT_SINGLELINE | DT_RIGHT);
+
+                if s.sound_list_mode == 0 && !cached_wavs.is_empty() {
+                    // Show up to 3 clickable Playlist tracks (24px compact airy rows)
+                    for (idx, p) in cached_wavs.iter().take(3).enumerate() {
+                        let cy1 = 178 + (idx as i32) * 26;
+                        let cy2 = cy1 + 23;
+                        let is_act = idx == s.active_track_idx && s.audio_enabled && matches!(s.soundscape, SoundscapePreset::FlowSequencer(_) | SoundscapePreset::WavFile(_));
+                        if is_act {
+                            let bc = CreateSolidBrush(zen_row_bg);
+                            let pc = CreatePen(PS_SOLID, 1, zen_row_bg);
+                            let obc = SelectObject(hdc, bc);
+                            let opc = SelectObject(hdc, pc);
+                            let _ = RoundRect(hdc, lx0, cy1, lx1, cy2, 8, 8);
+                            SelectObject(hdc, obc);
+                            SelectObject(hdc, opc);
+                            let _ = DeleteObject(bc);
+                            let _ = DeleteObject(pc);
+                        }
+                        let dot_c = if is_act { zen_teal } else { border };
+                        let bd = CreateSolidBrush(dot_c);
+                        let pd = CreatePen(PS_SOLID, 1, dot_c);
+                        let odb = SelectObject(hdc, bd);
+                        let odp = SelectObject(hdc, pd);
+                        let _ = Ellipse(hdc, lx0 + 8, cy1 + 8, lx0 + 15, cy1 + 15);
+                        SelectObject(hdc, odb);
+                        SelectObject(hdc, odp);
+                        let _ = DeleteObject(bd);
+                        let _ = DeleteObject(pd);
+
+                        let _ = SetTextColor(hdc, if is_act { fg } else { muted });
+                        let mut rt = RECT { left: lx0 + 22, top: cy1, right: lx1 - 48, bottom: cy2 };
+                        let tw = to_wide(&pretty_track_name(p));
+                        let _ = DrawTextW(hdc, tw.as_ptr(), -1, &mut rt, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+
+                        let _ = SetTextColor(hdc, if is_act { zen_teal } else { muted });
+                        let mut ra = RECT { left: lx1 - 46, top: cy1, right: lx1 - 6, bottom: cy2 };
+                        let aw = to_wide(if is_act { "Playing" } else { "▶" });
+                        let _ = DrawTextW(hdc, aw.as_ptr(), -1, &mut ra, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
                     }
-                    // Subtle platform dot
-                    let dot_c = match it.source.as_str() {
-                        "spotify" => zen_green,
-                        "anghami" => zen_purple,
-                        _ => zen_teal,
-                    };
-                    let bd = CreateSolidBrush(dot_c);
-                    let pd = CreatePen(PS_SOLID, 1, dot_c);
-                    let odb = SelectObject(hdc, bd);
-                    let odp = SelectObject(hdc, pd);
-                    let _ = Ellipse(hdc, lx0 + 10, cy1 + 13, lx0 + 17, cy1 + 20);
-                    SelectObject(hdc, odb);
-                    SelectObject(hdc, odp);
-                    let _ = DeleteObject(bd);
-                    let _ = DeleteObject(pd);
+                } else {
+                    let items_snap = s.market_items.lock().map(|g| g.clone()).unwrap_or_default();
+                    for (idx, it) in items_snap.iter().take(2).enumerate() {
+                        let cy1 = 178 + (idx as i32) * 38;
+                        let cy2 = cy1 + 34;
+                        if idx == 0 {
+                            let bc = CreateSolidBrush(zen_row_bg);
+                            let pc = CreatePen(PS_SOLID, 1, zen_row_bg);
+                            let obc = SelectObject(hdc, bc);
+                            let opc = SelectObject(hdc, pc);
+                            let _ = RoundRect(hdc, lx0, cy1, lx1, cy2, 10, 10);
+                            SelectObject(hdc, obc);
+                            SelectObject(hdc, opc);
+                            let _ = DeleteObject(bc);
+                            let _ = DeleteObject(pc);
+                        }
+                        let dot_c = match it.source.as_str() {
+                            "spotify" => zen_green,
+                            "anghami" => zen_purple,
+                            _ => zen_teal,
+                        };
+                        let bd = CreateSolidBrush(dot_c);
+                        let pd = CreatePen(PS_SOLID, 1, dot_c);
+                        let odb = SelectObject(hdc, bd);
+                        let odp = SelectObject(hdc, pd);
+                        let _ = Ellipse(hdc, lx0 + 10, cy1 + 13, lx0 + 17, cy1 + 20);
+                        SelectObject(hdc, odb);
+                        SelectObject(hdc, odp);
+                        let _ = DeleteObject(bd);
+                        let _ = DeleteObject(pd);
 
-                    let _ = SetTextColor(hdc, if idx == 0 { fg } else { muted });
-                    let mut rt = RECT { left: lx0 + 24, top: cy1 + 3, right: lx1 - 52, bottom: cy1 + 18 };
-                    let tw = to_wide(&it.title);
-                    let _ = DrawTextW(hdc, tw.as_ptr(), -1, &mut rt, DT_SINGLELINE | DT_LEFT | DT_END_ELLIPSIS);
+                        let _ = SetTextColor(hdc, if idx == 0 { fg } else { muted });
+                        let mut rt = RECT { left: lx0 + 24, top: cy1 + 3, right: lx1 - 52, bottom: cy1 + 18 };
+                        let tw = to_wide(&it.title);
+                        let _ = DrawTextW(hdc, tw.as_ptr(), -1, &mut rt, DT_SINGLELINE | DT_LEFT | DT_END_ELLIPSIS);
 
-                    let _ = SetTextColor(hdc, muted);
-                    let mut rs = RECT { left: lx0 + 24, top: cy1 + 18, right: lx1 - 52, bottom: cy2 - 2 };
-                    let sw = to_wide(&it.subtitle);
-                    let _ = DrawTextW(hdc, sw.as_ptr(), -1, &mut rs, DT_SINGLELINE | DT_LEFT | DT_END_ELLIPSIS);
+                        let _ = SetTextColor(hdc, muted);
+                        let mut rs = RECT { left: lx0 + 24, top: cy1 + 18, right: lx1 - 52, bottom: cy2 - 2 };
+                        let sw = to_wide(&it.subtitle);
+                        let _ = DrawTextW(hdc, sw.as_ptr(), -1, &mut rs, DT_SINGLELINE | DT_LEFT | DT_END_ELLIPSIS);
 
-                    let _ = SetTextColor(hdc, if idx == 0 && s.audio_enabled { zen_teal } else { muted });
-                    let mut ra = RECT { left: lx1 - 50, top: cy1, right: lx1 - 8, bottom: cy2 };
-                    let act_lbl = if idx == 0 && s.audio_enabled { "Playing" } else { "▶" };
-                    let aw = to_wide(act_lbl);
-                    let _ = DrawTextW(hdc, aw.as_ptr(), -1, &mut ra, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+                        let _ = SetTextColor(hdc, if idx == 0 && s.audio_enabled { zen_teal } else { muted });
+                        let mut ra = RECT { left: lx1 - 50, top: cy1, right: lx1 - 8, bottom: cy2 };
+                        let act_lbl = if idx == 0 && s.audio_enabled { "Playing" } else { "▶" };
+                        let aw = to_wide(act_lbl);
+                        let _ = DrawTextW(hdc, aw.as_ptr(), -1, &mut ra, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+                    }
                 }
             };
 
@@ -3030,18 +3109,7 @@ try {
             return;
         }
         if cmd == CMD_OPEN_MARKET {
-            STATE.with(|cell| {
-                if let Some(s) = cell.borrow_mut().as_mut() {
-                    capture_current_pos(hwnd, s);
-                    s.pinned_expanded = true;
-                    s.expanded = true;
-                    s.show_onboarding = false;
-                    s.edit_mode = false;
-                    s.active_view = ActiveView::Sound;
-                    apply_window_geometry(hwnd, s);
-                }
-            });
-            let _ = InvalidateRect(hwnd, ptr::null(), 0);
+            open_url_native(hwnd, "https://maqam-pulse-relay.safy-eg.workers.dev/market");
             return;
         }
         if cmd == CMD_OPEN_WEB_MARKET {
@@ -3365,9 +3433,14 @@ try {
                         // Helper: handle click inside Neuro-Calm Sound Sanctuary [lx0..lx1]
                         let handle_sound_click = |s: &mut OverlayState, lx0: i32, lx1: i32, cx: i32, cy: i32, open_url: &mut Option<String>| -> bool {
                             let lw = lx1 - lx0;
-                            // 1. Play/Pause Circular Orb (or hero title click)
+                            // 1. Play/Pause Circular Orb -> clean direct Play / Pause!
                             if (48..=92).contains(&cy) && cx <= lx0 + 48 {
-                                s.toggle_audio();
+                                if s.audio_enabled {
+                                    s.audio_enabled = false;
+                                    s.player.stop();
+                                } else {
+                                    s.play_playlist_track(s.active_track_idx);
+                                }
                                 return true;
                             }
                             // 2. Rounded Volume Scrubber (y = 98..122)
@@ -3382,7 +3455,7 @@ try {
                             if (124..=154).contains(&cy) {
                                 let third = (lw - 6) / 3;
                                 if cx < lx0 + 3 + third {
-                                    s.start_flow_sequencer();
+                                    s.play_playlist_track(s.active_track_idx);
                                 } else if cx < lx0 + 3 + third * 2 {
                                     s.set_source(SoundscapePreset::BrownNoise);
                                 } else {
@@ -3390,18 +3463,37 @@ try {
                                 }
                                 return true;
                             }
-                            // 4. Curated Sanctuary Rows (y = 176..248)
-                            if (176..=248).contains(&cy) {
-                                let idx = ((cy - 178) / 38).max(0) as usize;
-                                let item = s.market_items.lock().ok().and_then(|g| g.get(idx).cloned());
-                                if let Some(it) = item {
-                                    if it.source == "local" || it.source == "youtube" {
-                                        s.start_flow_sequencer();
-                                        s.status_text = format!("Playing: {}", it.title);
-                                    } else {
-                                        *open_url = Some(it.url);
+                            // 4. Playlist / Market / Online ↗ header bar (y = 156..175)
+                            if (156..=175).contains(&cy) {
+                                if cx >= lx1 - 76 {
+                                    *open_url = Some("https://maqam-pulse-relay.safy-eg.workers.dev/market".to_string());
+                                } else if cx < lx0 + 96 {
+                                    s.sound_list_mode = 0;
+                                } else {
+                                    s.sound_list_mode = 1;
+                                }
+                                return true;
+                            }
+                            // 5. Playlist Track Selector OR Curated Market Rows (y = 176..256)
+                            if (176..=256).contains(&cy) {
+                                if s.sound_list_mode == 0 {
+                                    let idx = ((cy - 178) / 26).max(0) as usize;
+                                    let count = list_cached_flow_wavs().len();
+                                    if idx < count {
+                                        s.play_playlist_track(idx);
+                                        return true;
                                     }
-                                    return true;
+                                } else {
+                                    let idx = ((cy - 178) / 38).max(0) as usize;
+                                    let item = s.market_items.lock().ok().and_then(|g| g.get(idx).cloned());
+                                    if let Some(it) = item {
+                                        if it.source == "local" {
+                                            s.play_playlist_track(0);
+                                        } else {
+                                            *open_url = Some(it.url);
+                                        }
+                                        return true;
+                                    }
                                 }
                             }
                             false
