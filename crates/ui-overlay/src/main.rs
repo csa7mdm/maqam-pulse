@@ -811,35 +811,51 @@ mod win32_overlay {
 
     fn run_1click_updater(hwnd: HWND) {
         record_ui_interaction("ui_check_update");
+        STATE.with(|cell| {
+            if let Some(s) = cell.borrow_mut().as_mut() {
+                s.status_text = "جاري فحص التحديثات (v1.5.0)...".to_string();
+            }
+        });
+        unsafe {
+            let _ = InvalidateRect(hwnd, ptr::null(), 0);
+        }
         let script = r#"
 $ErrorActionPreference='Stop'
-$cur='v1.4.0'
-$rel=Invoke-RestMethod -Uri 'https://api.github.com/repos/csa7mdm/maqam-pulse/releases/latest' -Headers @{'User-Agent'='MaqamPulse-Updater/1.4'} -TimeoutSec 15
-if ($rel.tag_name -eq $cur) {
-  Add-Type -AssemblyName PresentationFramework
-  [System.Windows.MessageBox]::Show("You are already on the latest Maqam Pulse ($cur)!", "Maqam Pulse Updater") | Out-Null
-  exit 0
+Add-Type -AssemblyName PresentationFramework
+try {
+  $cur='v1.5.0'
+  $rel=Invoke-RestMethod -Uri 'https://api.github.com/repos/csa7mdm/maqam-pulse/releases/latest' -Headers @{'User-Agent'='MaqamPulse-Updater/1.5'} -TimeoutSec 15
+  $curVer = [version]($cur.TrimStart('v'))
+  $relVer = [version]($rel.tag_name.TrimStart('v'))
+  if ($relVer -le $curVer) {
+    [System.Windows.MessageBox]::Show("You are already on the latest Maqam Pulse ($cur)!", "Maqam Pulse Updater", 'OK', 'Information') | Out-Null
+    exit 0
+  }
+  $ans = [System.Windows.MessageBox]::Show("New version $($rel.tag_name) is available (current: $cur). Download and install now?", "Maqam Pulse Updater", 'YesNo', 'Question')
+  if ($ans -ne 'Yes') { exit 0 }
+  $zipAsset = $rel.assets | Where-Object { $_.name -like '*portable*.zip' } | Select-Object -First 1
+  if (-not $zipAsset) { Start-Process $rel.html_url; exit 0 }
+  $tmp = Join-Path $env:TEMP ("maqam_update_" + $rel.tag_name)
+  New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+  $zipPath = Join-Path $tmp $zipAsset.name
+  curl.exe -fsSL --max-time 60 $zipAsset.browser_download_url -o $zipPath
+  $sumAsset = $rel.assets | Where-Object { $_.name -like '*SHA256*' } | Select-Object -First 1
+  if ($sumAsset) {
+    $sumTxt = (Invoke-WebRequest -Uri $sumAsset.browser_download_url -UseBasicParsing -TimeoutSec 15).Content
+    $actual = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLower()
+    if ($sumTxt.ToLower() -notmatch $actual) { throw "SHA256 mismatch! Update aborted for safety." }
+  }
+  Expand-Archive -Path $zipPath -DestinationPath $tmp -Force
+  $newExe = Get-ChildItem -Path $tmp -Filter 'zen-pulse.exe' -Recurse | Select-Object -First 1
+  if (-not $newExe) { throw "zen-pulse.exe not found in archive" }
+  $dst = Join-Path $env:LOCALAPPDATA 'ZenPulse\zen-pulse.exe'
+  Get-Process -Name 'zen-pulse' -ErrorAction SilentlyContinue | Stop-Process -Force
+  Start-Sleep -Milliseconds 450
+  Copy-Item $newExe.FullName $dst -Force
+  Start-Process -FilePath $dst
+} catch {
+  [System.Windows.MessageBox]::Show("Could not check updates right now:`n$($_.Exception.Message)`n`nCurrent version: v1.5.0", "Maqam Pulse Updater", 'OK', 'Warning') | Out-Null
 }
-$zipAsset = $rel.assets | Where-Object { $_.name -like '*portable*.zip' } | Select-Object -First 1
-if (-not $zipAsset) { Start-Process $rel.html_url; exit 0 }
-$tmp = Join-Path $env:TEMP ("maqam_update_" + $rel.tag_name)
-New-Item -ItemType Directory -Path $tmp -Force | Out-Null
-$zipPath = Join-Path $tmp $zipAsset.name
-curl.exe -fsSL --max-time 60 $zipAsset.browser_download_url -o $zipPath
-$sumAsset = $rel.assets | Where-Object { $_.name -like '*SHA256*' } | Select-Object -First 1
-if ($sumAsset) {
-  $sumTxt = (Invoke-WebRequest -Uri $sumAsset.browser_download_url -UseBasicParsing -TimeoutSec 15).Content
-  $actual = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLower()
-  if ($sumTxt.ToLower() -notmatch $actual) { throw "SHA256 mismatch! Update aborted for safety." }
-}
-Expand-Archive -Path $zipPath -DestinationPath $tmp -Force
-$newExe = Get-ChildItem -Path $tmp -Filter 'zen-pulse.exe' -Recurse | Select-Object -First 1
-if (-not $newExe) { throw "zen-pulse.exe not found in archive" }
-$dst = Join-Path $env:LOCALAPPDATA 'ZenPulse\zen-pulse.exe'
-Get-Process -Name 'zen-pulse' -ErrorAction SilentlyContinue | Stop-Process -Force
-Start-Sleep -Milliseconds 450
-Copy-Item $newExe.FullName $dst -Force
-Start-Process -FilePath $dst
 "#;
         let encoded_path = std::env::temp_dir().join("maqam_pulse_updater.ps1");
         if std::fs::write(&encoded_path, script).is_ok() {
@@ -855,6 +871,51 @@ Start-Process -FilePath $dst
         } else {
             open_url_native(hwnd, "https://github.com/csa7mdm/maqam-pulse/releases/latest");
         }
+    }
+
+    /// Opens /market as a sleek, zero-tab, zero-address-bar 440x680 Companion Drawer
+    /// docked right beside the widget (uses Win11 built-in Edge App Mode — 0 KB bloat, 0 MB idle RAM).
+    fn open_zen_drawer_native(hwnd: HWND, url: &str) {
+        let mut rect = RECT { left: 100, top: 100, right: 320, bottom: 180 };
+        unsafe {
+            let _ = GetWindowRect(hwnd, &mut rect);
+        }
+        let drawer_w = 450;
+        let drawer_h = 700;
+        let pos_x = if rect.left > drawer_w + 16 { rect.left - drawer_w - 12 } else { rect.right + 12 };
+        let pos_y = (rect.top - 40).max(24);
+        let profile_dir = std::env::var("LOCALAPPDATA")
+            .map(|p| std::path::PathBuf::from(p).join("ZenPulse").join("drawer_profile"))
+            .unwrap_or_else(|_| std::env::temp_dir().join("ZenPulseDrawer"));
+        let _ = std::fs::create_dir_all(&profile_dir);
+
+        let edge_candidates = [
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        ];
+        let mut launched = false;
+        for cand in edge_candidates {
+            if std::path::Path::new(cand).exists() {
+                let op = to_wide("open");
+                let exe = to_wide(cand);
+                let args = to_wide(&format!(
+                    "--app=\"{url}\" --window-size={drawer_w},{drawer_h} --window-position={pos_x},{pos_y} --user-data-dir=\"{}\"",
+                    profile_dir.display()
+                ));
+                let rc = unsafe {
+                    ShellExecuteW(hwnd, op.as_ptr(), exe.as_ptr(), args.as_ptr(), ptr::null(), SW_SHOWNORMAL)
+                };
+                if rc > 32 {
+                    launched = true;
+                    break;
+                }
+            }
+        }
+        if !launched {
+            open_url_native(hwnd, url);
+        }
+        record_ui_interaction("ui_zen_drawer");
     }
 
     fn list_cached_flow_wavs() -> Vec<std::path::PathBuf> {
@@ -2302,7 +2363,7 @@ Start-Process -FilePath $dst
             return;
         }
         if cmd == CMD_STUDIO {
-            open_studio_native(hwnd, "");
+            open_zen_drawer_native(hwnd, "https://maqam-pulse-relay.safy-eg.workers.dev/market?drawer=1&tab=theme");
             return;
         }
         if cmd == CMD_MCP_SETUP {
@@ -2331,7 +2392,7 @@ Start-Process -FilePath $dst
             return;
         }
         if cmd == CMD_OPEN_MARKET {
-            open_url_native(hwnd, "https://maqam-pulse-relay.safy-eg.workers.dev/market");
+            open_zen_drawer_native(hwnd, "https://maqam-pulse-relay.safy-eg.workers.dev/market?drawer=1");
             return;
         }
 
