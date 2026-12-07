@@ -15,7 +15,7 @@
 use std::f32::consts::TAU;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 #[cfg(any(not(windows), test))]
@@ -146,7 +146,17 @@ pub enum SoundscapePreset {
     BrownNoise,
     PinkNoise,
     Binaural { base_hz: f32, beat_hz: f32 },
+    /// "نبض المقام" — Catchy, nervous-system-calming Maqam harmonic synth whose BPM & pulse
+    /// breathe smoothly with live PC CPU/RAM load (68 BPM Calm Flow -> 84 BPM Warming Up).
+    BioPerformanceMaqam,
     WavFile(PathBuf),
+}
+
+/// Maps normalized system load (0.0..=1.0) to a calm, musical BPM (68..=84).
+pub fn bio_music_bpm(load: f32) -> u32 {
+    let clamped = load.clamp(0.0, 1.0);
+    let t = ((clamped - 0.30) / 0.60).clamp(0.0, 1.0);
+    (68.0 + t * 16.0).round() as u32
 }
 
 impl SoundscapePreset {
@@ -182,6 +192,7 @@ impl SoundscapePreset {
                 base_hz: 200.0,
                 beat_hz: 40.0,
             },
+            "bio-maqam" | "maqam-pulse" | "bio" => Self::BioPerformanceMaqam,
             _ => Self::BrownNoise,
         }
     }
@@ -230,10 +241,24 @@ pub struct DspSynth {
     brown_r: f32,
     pink_b: [f32; 3],
     volume: f32,
+    load_x1000: Arc<AtomicU32>,
+    smoothed_load: f32,
+    pad_p1: f32,
+    pad_p2: f32,
+    pad_p3: f32,
+    lfo_p: f32,
+    pluck_p: f32,
+    sub_p: f32,
+    beat_phase: f32,
+    step_idx: usize,
 }
 
 impl DspSynth {
     pub fn new(preset: SoundscapePreset, volume: f32) -> Self {
+        Self::with_load(preset, volume, Arc::new(AtomicU32::new(250)))
+    }
+
+    pub fn with_load(preset: SoundscapePreset, volume: f32, load_x1000: Arc<AtomicU32>) -> Self {
         Self {
             preset,
             sample_rate: 44_100.0,
@@ -244,6 +269,16 @@ impl DspSynth {
             brown_r: 0.0,
             pink_b: [0.0; 3],
             volume: volume.clamp(0.0, 0.5),
+            load_x1000,
+            smoothed_load: 0.25,
+            pad_p1: 0.0,
+            pad_p2: 0.0,
+            pad_p3: 0.0,
+            lfo_p: 0.0,
+            pluck_p: 0.0,
+            sub_p: 0.0,
+            beat_phase: 0.0,
+            step_idx: 0,
         }
     }
 
@@ -282,6 +317,54 @@ impl DspSynth {
                         (self.phase_r + TAU * (base_hz + beat_hz) / self.sample_rate) % TAU;
                     (s_l, s_r)
                 }
+                SoundscapePreset::BioPerformanceMaqam => {
+                    // Target normalized load smoothly interpolated (zero clicks)
+                    let target = (self.load_x1000.load(Ordering::Relaxed) as f32 / 1000.0).clamp(0.0, 1.0);
+                    self.smoothed_load += (target - self.smoothed_load) * 0.00008;
+
+                    let bpm = bio_music_bpm(self.smoothed_load) as f32;
+                    let beats_per_sec = bpm / 60.0;
+                    self.beat_phase += beats_per_sec / self.sample_rate;
+                    if self.beat_phase >= 1.0 {
+                        self.beat_phase -= 1.0;
+                        self.step_idx = (self.step_idx + 1) % 8;
+                    }
+
+                    // 432Hz-referenced warm D-Maqam / Pentatonic motif (felt kalimba / soft oud)
+                    const MOTIF_HZ: [f32; 8] = [288.0, 324.0, 384.0, 432.0, 384.0, 324.0, 345.6, 288.0];
+                    let note_hz = MOTIF_HZ[self.step_idx];
+
+                    // Soft breathing LFO (0.14 Hz) for nervous-system calm
+                    self.lfo_p = (self.lfo_p + TAU * 0.14 / self.sample_rate) % TAU;
+                    let breath = 0.72 + 0.28 * self.lfo_p.sin();
+
+                    // Warm stereo harmonic pad (D3 144Hz + A3 216Hz with gentle stereo detune)
+                    self.pad_p1 = (self.pad_p1 + TAU * 144.0 / self.sample_rate) % TAU;
+                    self.pad_p2 = (self.pad_p2 + TAU * 216.0 / self.sample_rate) % TAU;
+                    self.pad_p3 = (self.pad_p3 + TAU * 216.45 / self.sample_rate) % TAU;
+                    let pad_l = (self.pad_p1.sin() * 0.34 + self.pad_p2.sin() * 0.22) * breath;
+                    let pad_r = (self.pad_p1.sin() * 0.34 + self.pad_p3.sin() * 0.22) * breath;
+
+                    // Catchy soft rhythmic pluck synced to beat_phase
+                    self.pluck_p = (self.pluck_p + TAU * note_hz / self.sample_rate) % TAU;
+                    let env = (-self.beat_phase * 5.2).exp() * (self.beat_phase * 28.0).min(1.0);
+                    let pluck = (self.pluck_p.sin() + 0.25 * (self.pluck_p * 2.0).sin()) * env * 0.32;
+
+                    // Gentle warm sub-pulse (rises softly when load > 0.50, melts away on calm)
+                    self.sub_p = (self.sub_p + TAU * 72.0 / self.sample_rate) % TAU;
+                    let pulse_gain = 0.10 + 0.22 * ((self.smoothed_load - 0.35).clamp(0.0, 0.65) / 0.65);
+                    let sub_env = (-self.beat_phase * 9.0).exp();
+                    let sub = self.sub_p.sin() * sub_env * pulse_gain;
+
+                    // Subtle analog ocean warmth bed
+                    let w = self.next_white();
+                    self.brown_l = (self.brown_l + 0.015 * w).clamp(-1.0, 1.0) * 0.996;
+                    let bed = self.brown_l * 0.30;
+
+                    let pan_l = if self.step_idx.is_multiple_of(2) { 1.08 } else { 0.92 };
+                    let pan_r = if self.step_idx.is_multiple_of(2) { 0.92 } else { 1.08 };
+                    (pad_l + pluck * pan_l + sub + bed, pad_r + pluck * pan_r + sub + bed)
+                }
                 SoundscapePreset::WavFile(_) => (0.0, 0.0),
             };
             let sl = (l * self.volume).clamp(-1.0, 1.0);
@@ -295,6 +378,7 @@ impl DspSynth {
 /// Optional background audio player. Zero threads / zero handles when stopped.
 pub struct SoundscapePlayer {
     stop_flag: Option<Arc<AtomicBool>>,
+    load_x1000: Arc<AtomicU32>,
     handle: Option<JoinHandle<()>>,
 }
 
@@ -302,6 +386,7 @@ impl SoundscapePlayer {
     pub fn new() -> Self {
         Self {
             stop_flag: None,
+            load_x1000: Arc::new(AtomicU32::new(250)),
             handle: None,
         }
     }
@@ -310,17 +395,24 @@ impl SoundscapePlayer {
         self.handle.is_some()
     }
 
+    /// Updates live normalized system load (0.0..=1.0) lock-free for Bio-Performance Music Mode.
+    pub fn set_system_load(&self, load_0_to_1: f32) {
+        let scaled = (load_0_to_1.clamp(0.0, 1.0) * 1000.0).round() as u32;
+        self.load_x1000.store(scaled, Ordering::Relaxed);
+    }
+
     pub fn start(&mut self, preset: SoundscapePreset, volume: f32) {
         self.stop();
         let stop = Arc::new(AtomicBool::new(false));
         let stop_clone = Arc::clone(&stop);
+        let load_clone = Arc::clone(&self.load_x1000);
         let handle = thread::spawn(move || {
             #[cfg(windows)]
-            winmm_out::play_loop(preset, volume, stop_clone);
+            winmm_out::play_loop(preset, volume, stop_clone, load_clone);
 
             #[cfg(not(windows))]
             {
-                let _ = (preset, volume);
+                let _ = (preset, volume, load_clone);
                 while !stop_clone.load(Ordering::Relaxed) {
                     thread::sleep(Duration::from_millis(100));
                 }
@@ -358,7 +450,7 @@ mod winmm_out {
     use std::ffi::c_void;
     use std::mem;
     use std::ptr;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::sync::Arc;
     use std::thread;
     use std::time::Duration;
@@ -408,8 +500,13 @@ mod winmm_out {
         fn waveOutClose(hwo: HWAVEOUT) -> u32;
     }
 
-    pub fn play_loop(preset: SoundscapePreset, volume: f32, stop: Arc<AtomicBool>) {
-        let mut synth = DspSynth::new(preset, volume);
+    pub fn play_loop(
+        preset: SoundscapePreset,
+        volume: f32,
+        stop: Arc<AtomicBool>,
+        load_x1000: Arc<AtomicU32>,
+    ) {
+        let mut synth = DspSynth::with_load(preset, volume, load_x1000);
         let fmt = WAVEFORMATEX {
             w_format_tag: WAVE_FORMAT_PCM,
             n_channels: 2,
@@ -486,6 +583,17 @@ mod tests {
             0.2,
         );
         let mut buf = vec![0i16; 512];
+        synth.fill_stereo_i16(&mut buf);
+        assert!(buf.iter().any(|&s| s != 0));
+    }
+
+    #[test]
+    fn bio_performance_maqam_adapts_bpm_and_generates_audio() {
+        assert_eq!(bio_music_bpm(0.15), 68);
+        assert!(bio_music_bpm(0.85) >= 82);
+        let load = Arc::new(AtomicU32::new(780));
+        let mut synth = DspSynth::with_load(SoundscapePreset::BioPerformanceMaqam, 0.25, load);
+        let mut buf = vec![0i16; 1024];
         synth.fill_stereo_i16(&mut buf);
         assert!(buf.iter().any(|&s| s != 0));
     }

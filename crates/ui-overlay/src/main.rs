@@ -15,8 +15,7 @@ use core_telemetry::PlatformTelemetryProvider;
 use device_graph::{net_pulse, top_processes, DeviceEventWatcher, DeviceGraph};
 use device_graph::WindowsTelemetryProvider;
 #[cfg(windows)]
-use focus_audio::{PomodoroPhase, PomodoroTimer, SoundscapePlayer};
-use focus_audio::SoundscapePreset;
+use focus_audio::{bio_music_bpm, PomodoroPhase, PomodoroTimer, SoundscapePlayer, SoundscapePreset};
 #[cfg(windows)]
 use persona_engine::HealthState;
 use persona_engine::{PersonaPack, ThemePack};
@@ -293,6 +292,8 @@ mod win32_overlay {
     const CMD_PIN: i32 = 101;
     const CMD_FOCUS: i32 = 102;
     const CMD_AUDIO: i32 = 103;
+    const CMD_BIO_MUSIC: i32 = 104;
+    const CMD_CHECK_UPDATE: i32 = 408;
     const CMD_THEME_NILE: i32 = 201;
     const CMD_THEME_SIWA: i32 = 202;
     const CMD_THEME_WASHI: i32 = 203;
@@ -795,6 +796,54 @@ mod win32_overlay {
         )
     }
 
+    fn run_1click_updater(hwnd: HWND) {
+        record_ui_interaction("ui_check_update");
+        let script = r#"
+$ErrorActionPreference='Stop'
+$cur='v1.4.0'
+$rel=Invoke-RestMethod -Uri 'https://api.github.com/repos/csa7mdm/maqam-pulse/releases/latest' -Headers @{'User-Agent'='MaqamPulse-Updater/1.4'} -TimeoutSec 15
+if ($rel.tag_name -eq $cur) {
+  Add-Type -AssemblyName PresentationFramework
+  [System.Windows.MessageBox]::Show("You are already on the latest Maqam Pulse ($cur)!", "Maqam Pulse Updater") | Out-Null
+  exit 0
+}
+$zipAsset = $rel.assets | Where-Object { $_.name -like '*portable*.zip' } | Select-Object -First 1
+if (-not $zipAsset) { Start-Process $rel.html_url; exit 0 }
+$tmp = Join-Path $env:TEMP ("maqam_update_" + $rel.tag_name)
+New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+$zipPath = Join-Path $tmp $zipAsset.name
+curl.exe -fsSL --max-time 60 $zipAsset.browser_download_url -o $zipPath
+$sumAsset = $rel.assets | Where-Object { $_.name -like '*SHA256*' } | Select-Object -First 1
+if ($sumAsset) {
+  $sumTxt = (Invoke-WebRequest -Uri $sumAsset.browser_download_url -UseBasicParsing -TimeoutSec 15).Content
+  $actual = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLower()
+  if ($sumTxt.ToLower() -notmatch $actual) { throw "SHA256 mismatch! Update aborted for safety." }
+}
+Expand-Archive -Path $zipPath -DestinationPath $tmp -Force
+$newExe = Get-ChildItem -Path $tmp -Filter 'zen-pulse.exe' -Recurse | Select-Object -First 1
+if (-not $newExe) { throw "zen-pulse.exe not found in archive" }
+$dst = Join-Path $env:LOCALAPPDATA 'ZenPulse\zen-pulse.exe'
+Get-Process -Name 'zen-pulse' -ErrorAction SilentlyContinue | Stop-Process -Force
+Start-Sleep -Milliseconds 450
+Copy-Item $newExe.FullName $dst -Force
+Start-Process -FilePath $dst
+"#;
+        let encoded_path = std::env::temp_dir().join("maqam_pulse_updater.ps1");
+        if std::fs::write(&encoded_path, script).is_ok() {
+            let op = to_wide("open");
+            let exe = to_wide("powershell.exe");
+            let args = to_wide(&format!(
+                "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{}\"",
+                encoded_path.display()
+            ));
+            let _ = unsafe {
+                ShellExecuteW(hwnd, op.as_ptr(), exe.as_ptr(), args.as_ptr(), ptr::null(), 0)
+            };
+        } else {
+            open_url_native(hwnd, "https://github.com/csa7mdm/maqam-pulse/releases/latest");
+        }
+    }
+
     fn open_url_native(hwnd: HWND, url: &str) {
         let op = to_wide("open");
         let target = to_wide(url);
@@ -938,12 +987,38 @@ mod win32_overlay {
 
         fn toggle_audio(&mut self) {
             record_ui_interaction("ui_sound");
-            self.audio_enabled = !self.audio_enabled;
-            if self.audio_enabled {
+            if !self.audio_enabled {
+                // First tap starts Bio-Performance Maqam Music Mode (synced to live CPU/RAM!)
+                self.soundscape = SoundscapePreset::BioPerformanceMaqam;
+                self.audio_enabled = true;
+                self.player.set_system_load(self.normalized_load());
+                self.player.start(self.soundscape.clone(), 0.22);
+            } else if self.soundscape == SoundscapePreset::BioPerformanceMaqam {
+                // Second tap switches to static Calm Brown Noise
+                self.soundscape = SoundscapePreset::BrownNoise;
                 self.player.start(self.soundscape.clone(), 0.14);
             } else {
+                // Third tap mutes cleanly
+                self.audio_enabled = false;
                 self.player.stop();
             }
+        }
+
+        fn toggle_bio_music(&mut self) {
+            record_ui_interaction("ui_bio_music");
+            if self.audio_enabled && self.soundscape == SoundscapePreset::BioPerformanceMaqam {
+                self.audio_enabled = false;
+                self.player.stop();
+            } else {
+                self.soundscape = SoundscapePreset::BioPerformanceMaqam;
+                self.audio_enabled = true;
+                self.player.set_system_load(self.normalized_load());
+                self.player.start(SoundscapePreset::BioPerformanceMaqam, 0.22);
+            }
+        }
+
+        fn normalized_load(&self) -> f32 {
+            (0.55 * (self.cpu_pct / 100.0) + 0.45 * (self.ram_pct / 100.0)).clamp(0.0, 1.0)
         }
 
         fn set_theme(&mut self, id: &str) {
@@ -986,6 +1061,9 @@ mod win32_overlay {
                 self.ram_total_gb = (smoothed.ram_total_mb / 1024.0).max(0.1);
                 self.ram_pct = ((smoothed.ram_used_mb / smoothed.ram_total_mb.max(1.0)) * 100.0)
                     .clamp(0.0, 100.0);
+                if self.audio_enabled {
+                    self.player.set_system_load(self.normalized_load());
+                }
             }
 
             if outcome.thermal_sampled || self.battery_pct.is_none() {
@@ -1357,7 +1435,7 @@ mod win32_overlay {
                 let cards: [(&str, &str, &str, bool); 3] = [
                     ("1", "Glance & Right-Click Anywhere", "Drag top bar to move · Right-click for themes & care", false),
                     ("2", "Sign In & Sync Phone / AI", "Monitor PC on mobile + ask Claude & ChatGPT live", true),
-                    ("3", "Focus, Sound & Network Rescue", "25m Focus · Calming audio · 1-Click Wi-Fi check", false),
+                    ("3", "Bio-Music, Focus & Wi-Fi Rescue", "Tap [Sound] for Maqam Pulse Music synced to PC load", false),
                 ];
                 let card_ys = [(48, 106), (114, 176), (184, 242)];
                 for (i, (num, title, desc, highlight)) in cards.iter().enumerate() {
@@ -1487,16 +1565,23 @@ mod win32_overlay {
                 let _ = SetTextColor(hdc, fg);
                 let _ = DrawTextW(hdc, dw.as_ptr(), -1, &mut dev_rc, DT_SINGLELINE | DT_LEFT);
 
-                let pomo_txt = format!(
-                    "Focus: {} ({})  ·  MCP: Ready (R-click to Connect AI)",
-                    match s.pomodoro.phase {
-                        PomodoroPhase::Idle => "idle",
-                        PomodoroPhase::Focus => "active",
-                        PomodoroPhase::ShortBreak => "break",
-                        PomodoroPhase::Paused => "paused",
-                    },
-                    s.pomodoro.remaining_mm_ss()
-                );
+                let pomo_txt = if s.audio_enabled && s.soundscape == SoundscapePreset::BioPerformanceMaqam {
+                    let load = s.normalized_load();
+                    let bpm = bio_music_bpm(load);
+                    let mood = if bpm <= 72 { "Calm Flow" } else if bpm <= 79 { "Active Groove" } else { "Warming Up" };
+                    format!("Bio-Music: {} BPM ({})  ·  Focus: {}", bpm, mood, s.pomodoro.remaining_mm_ss())
+                } else {
+                    format!(
+                        "Focus: {} ({})  ·  MCP: Ready (R-click to Connect AI)",
+                        match s.pomodoro.phase {
+                            PomodoroPhase::Idle => "idle",
+                            PomodoroPhase::Focus => "active",
+                            PomodoroPhase::ShortBreak => "break",
+                            PomodoroPhase::Paused => "paused",
+                        },
+                        s.pomodoro.remaining_mm_ss()
+                    )
+                };
                 let mut prc = RECT { left: 16, top: y + 20, right: w - 16, bottom: y + 36 };
                 let pw = to_wide(&pomo_txt);
                 let _ = SetTextColor(hdc, muted);
@@ -1525,7 +1610,13 @@ mod win32_overlay {
                 );
             } else {
             let focus_lbl = if s.pomodoro.phase == PomodoroPhase::Focus { "Pause" } else { "Focus" };
-            let audio_lbl = if s.audio_enabled { "Sound ON" } else { "Sound" };
+            let audio_lbl = if !s.audio_enabled {
+                "Sound"
+            } else if s.soundscape == SoundscapePreset::BioPerformanceMaqam {
+                "Pulse ON"
+            } else {
+                "Brown ON"
+            };
             let theme_lbl = match s.theme.id.as_str() {
                 "nile-dusk" => "Nile >",
                 "siwa-linen" => "Siwa >",
@@ -1777,11 +1868,18 @@ mod win32_overlay {
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
         };
 
-        let (pinned, focus_on, audio_on) = STATE.with(|c| {
+        let (pinned, focus_on, audio_on, bio_on) = STATE.with(|c| {
             c.borrow()
                 .as_ref()
-                .map(|s| (s.pinned_expanded, s.pomodoro.phase == PomodoroPhase::Focus, s.audio_enabled))
-                .unwrap_or((false, false, false))
+                .map(|s| {
+                    (
+                        s.pinned_expanded,
+                        s.pomodoro.phase == PomodoroPhase::Focus,
+                        s.audio_enabled,
+                        s.audio_enabled && s.soundscape == SoundscapePreset::BioPerformanceMaqam,
+                    )
+                })
+                .unwrap_or((false, false, false, false))
         });
 
         let teal = (45, 212, 191);
@@ -1800,7 +1898,16 @@ mod win32_overlay {
         // Pos 3: Focus & Soundscape submenu
         let sub_focus = CreatePopupMenu();
         add_to(sub_focus, CMD_FOCUS, if focus_on { "Pause 25m Focus" } else { "Start 25m Pomodoro Focus" });
-        add_to(sub_focus, CMD_AUDIO, if audio_on { "Mute Soundscape" } else { "Play Soundscape (Brown / Binaural)" });
+        add_to(
+            sub_focus,
+            CMD_BIO_MUSIC,
+            if bio_on {
+                "Stop Bio-Performance Music (Maqam Pulse)"
+            } else {
+                "Play Bio-Performance Music (Maqam Pulse)"
+            },
+        );
+        add_to(sub_focus, CMD_AUDIO, if audio_on { "Cycle / Mute Soundscape" } else { "Play Calm Brown Noise" });
         add_sub(hmenu, sub_focus, "Focus && Soundscape");
         set_pos_icon(3, 2, silver);
         sep(hmenu); // Pos 4
@@ -1837,6 +1944,7 @@ mod win32_overlay {
         let sub_help = CreatePopupMenu();
         add_to(sub_help, CMD_STUDIO, "Open Theme && Charm Studio");
         add_to(sub_help, CMD_GUIDE, "Show Quick Guide Inside Card");
+        add_to(sub_help, CMD_CHECK_UPDATE, "Check for Updates (v1.4.0 · 1-Click SHA256)");
         add_to(sub_help, CMD_HELP, "Help, Shortcuts && Support");
         add_sub(hmenu, sub_help, "Studio, Guide && Help");
         set_pos_icon(9, 6, silver);
@@ -1883,6 +1991,10 @@ mod win32_overlay {
             open_studio_native(hwnd, "help");
             return;
         }
+        if cmd == CMD_CHECK_UPDATE {
+            run_1click_updater(hwnd);
+            return;
+        }
 
         let mut need_geom = false;
         let mut need_paint = false;
@@ -1902,6 +2014,10 @@ mod win32_overlay {
                     }
                     CMD_AUDIO => {
                         s.toggle_audio();
+                        need_paint = true;
+                    }
+                    CMD_BIO_MUSIC => {
+                        s.toggle_bio_music();
                         need_paint = true;
                     }
                     CMD_THEME_NILE => { s.set_theme("nile-dusk"); apply_dwm_luxury_surface(hwnd, &s.theme); need_paint = true; }
