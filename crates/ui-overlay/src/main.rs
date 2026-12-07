@@ -284,6 +284,9 @@ mod win32_overlay {
     const MF_STRING: u32 = 0x0000_0000;
     const MF_POPUP: u32 = 0x0000_0010;
     const MF_SEPARATOR: u32 = 0x0000_0800;
+    const MIIM_BITMAP: u32 = 0x0000_0080;
+    const DIB_RGB_COLORS: u32 = 0;
+    const BI_RGB: u32 = 0;
     const TPM_RETURNCMD: u32 = 0x0100;
     const TPM_NONOTIFY: u32 = 0x0080;
 
@@ -428,6 +431,37 @@ mod win32_overlay {
         fn GetProcAddress(h_module: HINSTANCE, lp_proc_name: *const u8) -> *const c_void;
     }
 
+    #[repr(C)]
+    struct MENUITEMINFOW {
+        cb_size: u32,
+        f_mask: u32,
+        f_type: u32,
+        f_state: u32,
+        w_id: u32,
+        h_sub_menu: HMENU,
+        hbmp_checked: HGDIOBJ,
+        hbmp_unchecked: HGDIOBJ,
+        dw_item_data: usize,
+        dw_type_data: *mut u16,
+        cch: u32,
+        hbmp_item: HGDIOBJ,
+    }
+
+    #[repr(C)]
+    struct BITMAPINFOHEADER {
+        bi_size: u32,
+        bi_width: i32,
+        bi_height: i32,
+        bi_planes: u16,
+        bi_bit_count: u16,
+        bi_compression: u32,
+        bi_size_image: u32,
+        bi_x_pels_per_meter: i32,
+        bi_y_pels_per_meter: i32,
+        bi_clr_used: u32,
+        bi_clr_important: u32,
+    }
+
     #[link(name = "user32")]
     extern "system" {
         fn RegisterClassW(lp_wnd_class: *const WNDCLASSW) -> ATOM;
@@ -484,6 +518,12 @@ mod win32_overlay {
         fn IsWindowVisible(hwnd: HWND) -> BOOL;
         fn CreatePopupMenu() -> HMENU;
         fn AppendMenuW(hmenu: HMENU, u_flags: u32, u_id_new_item: usize, lp_new_item: *const u16) -> BOOL;
+        fn SetMenuItemInfoW(
+            hmenu: HMENU,
+            item: u32,
+            f_by_position: BOOL,
+            lpmii: *const MENUITEMINFOW,
+        ) -> BOOL;
         fn TrackPopupMenu(
             hmenu: HMENU,
             u_flags: u32,
@@ -521,6 +561,14 @@ mod win32_overlay {
         fn LineTo(hdc: HDC, x: i32, y: i32) -> BOOL;
         fn CreateCompatibleDC(hdc: HDC) -> HDC;
         fn CreateCompatibleBitmap(hdc: HDC, cx: i32, cy: i32) -> HGDIOBJ;
+        fn CreateDIBSection(
+            hdc: HDC,
+            pbmi: *const BITMAPINFOHEADER,
+            usage: u32,
+            ppv_bits: *mut *mut c_void,
+            h_section: *mut c_void,
+            offset: u32,
+        ) -> HGDIOBJ;
         fn BitBlt(
             hdc: HDC,
             x: i32,
@@ -1269,27 +1317,55 @@ mod win32_overlay {
             SelectObject(hdc, font_sub);
 
             if s.show_onboarding {
-                let guide_lines = [
-                    "WELCOME TO ZEN PULSE (QUICK GUIDE)",
-                    "1. Drag top bar anywhere on your screen.",
-                    "2. Right-click anywhere for Full Menu (Theme, Persona, Exit).",
-                    "3. Click [Pin] below to keep this card always open.",
-                    "4. Click [Focus] for 25m Pomodoro, [Audio] for Brown/40Hz.",
-                    "5. Click [Studio] to design & export custom themes.",
-                    "6. AI Plug: add zen-pulse-mcp.exe in Claude/Antigravity/ChatGPT.",
+                // Habitable Warm Zen 3-Card Visual Guide (Miller's Law + Direct Sign In CTA)
+                let cards: [(&str, &str, &str, bool); 3] = [
+                    ("1", "Glance & Right-Click Anywhere", "Drag top bar to move · Right-click for themes & care", false),
+                    ("2", "Sign In & Sync Phone / AI", "Monitor PC on mobile + ask Claude & ChatGPT live", true),
+                    ("3", "Focus, Sound & Network Rescue", "25m Focus · Calming audio · 1-Click Wi-Fi check", false),
                 ];
-                let mut y = 52;
-                for (idx, line) in guide_lines.iter().enumerate() {
-                    let _ = SetTextColor(hdc, if idx == 0 { accent } else { fg });
-                    let mut rc = RECT {
-                        left: 16,
-                        top: y,
-                        right: w - 16,
-                        bottom: y + 20,
-                    };
-                    let lw = to_wide(line);
-                    let _ = DrawTextW(hdc, lw.as_ptr(), -1, &mut rc, DT_SINGLELINE | DT_LEFT);
-                    y += if idx == 0 { 26 } else { 22 };
+                let card_ys = [(48, 106), (114, 176), (184, 242)];
+                for (i, (num, title, desc, highlight)) in cards.iter().enumerate() {
+                    let (y1, y2) = card_ys[i];
+                    let card_border = if *highlight { accent } else { border };
+                    let b_card = CreateSolidBrush(surface);
+                    let p_card = CreatePen(PS_SOLID, 1, card_border);
+                    let ob = SelectObject(hdc, b_card);
+                    let op = SelectObject(hdc, p_card);
+                    let _ = RoundRect(hdc, 14, y1, w - 14, y2, 12, 12);
+                    SelectObject(hdc, ob);
+                    SelectObject(hdc, op);
+                    let _ = DeleteObject(b_card);
+                    let _ = DeleteObject(p_card);
+
+                    // Number badge circle
+                    let cy = (y1 + y2) / 2;
+                    let b_num = CreateSolidBrush(if *highlight { accent } else { bg });
+                    let p_num = CreatePen(PS_SOLID, 1, accent);
+                    let obn = SelectObject(hdc, b_num);
+                    let opn = SelectObject(hdc, p_num);
+                    let _ = Ellipse(hdc, 24, cy - 12, 48, cy + 12);
+                    SelectObject(hdc, obn);
+                    SelectObject(hdc, opn);
+                    let _ = DeleteObject(b_num);
+                    let _ = DeleteObject(p_num);
+
+                    SelectObject(hdc, font_main);
+                    let _ = SetTextColor(hdc, if *highlight { bg } else { accent });
+                    let mut r_num = RECT { left: 24, top: cy - 12, right: 48, bottom: cy + 12 };
+                    let nw = to_wide(num);
+                    let _ = DrawTextW(hdc, nw.as_ptr(), -1, &mut r_num, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+
+                    // Card title + description
+                    let _ = SetTextColor(hdc, if *highlight { accent } else { fg });
+                    let mut r_t = RECT { left: 58, top: y1 + 8, right: w - 20, bottom: y1 + 28 };
+                    let tw = to_wide(title);
+                    let _ = DrawTextW(hdc, tw.as_ptr(), -1, &mut r_t, DT_SINGLELINE | DT_LEFT);
+
+                    SelectObject(hdc, font_sub);
+                    let _ = SetTextColor(hdc, muted);
+                    let mut r_d = RECT { left: 58, top: y1 + 30, right: w - 20, bottom: y2 - 6 };
+                    let dw = to_wide(desc);
+                    let _ = DrawTextW(hdc, dw.as_ptr(), -1, &mut r_d, DT_SINGLELINE | DT_LEFT);
                 }
             } else {
                 // 2-Column Stat Tiles
@@ -1394,6 +1470,24 @@ mod win32_overlay {
             // Clickable Rounded Pill Buttons Row (y = 252..282)
             let by1 = EXPANDED_H - 44;
             let by2 = EXPANDED_H - 14;
+            if s.show_onboarding {
+                draw_pill_btn(
+                    hdc,
+                    RECT { left: 14, top: by1, right: 230, bottom: by2 },
+                    "Sign In / Cloud Hub",
+                    surface,
+                    accent,
+                    accent,
+                );
+                draw_pill_btn(
+                    hdc,
+                    RECT { left: 238, top: by1, right: w - 14, bottom: by2 },
+                    "Got it",
+                    surface,
+                    border,
+                    fg,
+                );
+            } else {
             let focus_lbl = if s.pomodoro.phase == PomodoroPhase::Focus { "Pause" } else { "Focus" };
             let audio_lbl = if s.audio_enabled { "Sound ON" } else { "Sound" };
             let theme_lbl = match s.theme.id.as_str() {
@@ -1403,7 +1497,7 @@ mod win32_overlay {
                 _ => "Cairo >",
             };
             let pin_lbl = if s.pinned_expanded { "Pinned" } else { "Pin Open" };
-            let guide_lbl = if s.show_onboarding { "Got it!" } else { "Guide" };
+            let guide_lbl = "Guide";
 
             draw_pill_btn(
                 hdc,
@@ -1442,9 +1536,10 @@ mod win32_overlay {
                 RECT { left: 302, top: by1, right: w - 14, bottom: by2 },
                 guide_lbl,
                 surface,
-                if s.show_onboarding { accent } else { border },
+                border,
                 accent,
             );
+            }
         }
 
         SelectObject(hdc, old_font);
@@ -1484,12 +1579,156 @@ mod win32_overlay {
         });
     }
 
+    /// Creates a 16x16 premultiplied 32-bit ARGB DIB icon for native Win11 dark menus.
+    unsafe fn make_menu_icon(kind: u8, rgb: (u8, u8, u8)) -> HGDIOBJ {
+        let bmi = BITMAPINFOHEADER {
+            bi_size: mem::size_of::<BITMAPINFOHEADER>() as u32,
+            bi_width: 16,
+            bi_height: -16, // top-down
+            bi_planes: 1,
+            bi_bit_count: 32,
+            bi_compression: BI_RGB,
+            bi_size_image: 16 * 16 * 4,
+            bi_x_pels_per_meter: 0,
+            bi_y_pels_per_meter: 0,
+            bi_clr_used: 0,
+            bi_clr_important: 0,
+        };
+        let mut bits: *mut c_void = ptr::null_mut();
+        let hbmp = CreateDIBSection(ptr::null_mut(), &bmi, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0);
+        if hbmp.is_null() || bits.is_null() {
+            return ptr::null_mut();
+        }
+        let buf = std::slice::from_raw_parts_mut(bits as *mut u32, 256);
+        buf.fill(0);
+        let (r, g, b) = rgb;
+        let px = |buf: &mut [u32], x: i32, y: i32, a: u8| {
+            if (0..16).contains(&x) && (0..16).contains(&y) {
+                let af = a as u32;
+                let pr = ((r as u32) * af) / 255;
+                let pg = ((g as u32) * af) / 255;
+                let pb = ((b as u32) * af) / 255;
+                buf[(y * 16 + x) as usize] = (af << 24) | (pr << 16) | (pg << 8) | pb;
+            }
+        };
+        let line = |buf: &mut [u32], x0: i32, y0: i32, x1: i32, y1: i32| {
+            let steps = (x1 - x0).abs().max((y1 - y0).abs()).max(1);
+            for i in 0..=steps {
+                let x = x0 + (x1 - x0) * i / steps;
+                let y = y0 + (y1 - y0) * i / steps;
+                px(buf, x, y, 245);
+            }
+        };
+        let ring = |buf: &mut [u32], cx: f32, cy: f32, rad: f32, fill_right: bool| {
+            for y in 0..16 {
+                for x in 0..16 {
+                    let dx = x as f32 + 0.5 - cx;
+                    let dy = y as f32 + 0.5 - cy;
+                    let d = (dx * dx + dy * dy).sqrt();
+                    if (d - rad).abs() <= 0.85 {
+                        px(buf, x, y, 240);
+                    } else if fill_right && d < rad && dx >= 0.0 {
+                        px(buf, x, y, 210);
+                    }
+                }
+            }
+        };
+        match kind {
+            0 => {
+                // Sign In: user head + shoulders
+                ring(buf, 8.0, 5.2, 2.7, false);
+                for x in 3..=12 {
+                    let dx = x as f32 - 7.5;
+                    let y = (10.5 + (dx * dx) * 0.14).round() as i32;
+                    px(buf, x, y, 240);
+                    px(buf, x, y + 1, 180);
+                }
+            }
+            1 => {
+                // Pin
+                line(buf, 5, 3, 10, 3);
+                line(buf, 5, 3, 6, 8);
+                line(buf, 10, 3, 9, 8);
+                line(buf, 4, 9, 11, 9);
+                line(buf, 7, 9, 7, 14);
+                line(buf, 8, 9, 8, 14);
+            }
+            2 => {
+                // Focus & Soundscape: 5-bar soundwave
+                line(buf, 2, 7, 2, 9);
+                line(buf, 5, 4, 5, 11);
+                line(buf, 8, 2, 8, 13);
+                line(buf, 11, 5, 11, 10);
+                line(buf, 14, 7, 14, 9);
+            }
+            3 => {
+                // Appearance: half-filled contrast circle
+                ring(buf, 8.0, 8.0, 5.3, true);
+            }
+            4 => {
+                // Language: minimal globe
+                ring(buf, 8.0, 8.0, 5.5, false);
+                line(buf, 3, 8, 13, 8);
+                line(buf, 8, 3, 8, 13);
+            }
+            5 => {
+                // Wanis & Cloud: heartbeat pulse
+                line(buf, 1, 8, 4, 8);
+                line(buf, 4, 8, 6, 3);
+                line(buf, 6, 3, 9, 13);
+                line(buf, 9, 13, 11, 8);
+                line(buf, 11, 8, 14, 8);
+            }
+            6 => {
+                // Guide & Studio: clean card
+                line(buf, 3, 3, 12, 3);
+                line(buf, 3, 12, 12, 12);
+                line(buf, 3, 3, 3, 12);
+                line(buf, 12, 3, 12, 12);
+                line(buf, 5, 6, 10, 6);
+                line(buf, 5, 9, 9, 9);
+            }
+            _ => {
+                // Exit: door + right arrow
+                line(buf, 3, 3, 7, 3);
+                line(buf, 3, 3, 3, 12);
+                line(buf, 3, 12, 7, 12);
+                line(buf, 7, 8, 13, 8);
+                line(buf, 10, 5, 13, 8);
+                line(buf, 10, 11, 13, 8);
+            }
+        }
+        hbmp
+    }
+
     unsafe fn show_context_menu(hwnd: HWND) {
         enable_win11_dark_menus();
         let hmenu = CreatePopupMenu();
         if hmenu.is_null() {
             return;
         }
+        let mut icons: Vec<HGDIOBJ> = Vec::with_capacity(8);
+        let mut set_pos_icon = |pos: u32, kind: u8, rgb: (u8, u8, u8)| {
+            let bmp = make_menu_icon(kind, rgb);
+            if !bmp.is_null() {
+                icons.push(bmp);
+                let mii = MENUITEMINFOW {
+                    cb_size: mem::size_of::<MENUITEMINFOW>() as u32,
+                    f_mask: MIIM_BITMAP,
+                    f_type: 0,
+                    f_state: 0,
+                    w_id: 0,
+                    h_sub_menu: ptr::null_mut(),
+                    hbmp_checked: ptr::null_mut(),
+                    hbmp_unchecked: ptr::null_mut(),
+                    dw_item_data: 0,
+                    dw_type_data: ptr::null_mut(),
+                    cch: 0,
+                    hbmp_item: bmp,
+                };
+                let _ = SetMenuItemInfoW(hmenu, pos, 1, &mii);
+            }
+        };
         let add_to = |menu: HMENU, id: i32, text: &str| {
             let w = to_wide(text);
             let _ = AppendMenuW(menu, MF_STRING, id as usize, w.as_ptr());
@@ -1509,32 +1748,45 @@ mod win32_overlay {
                 .unwrap_or((false, false, false))
         });
 
-        // 1) Pin toggle
-        add_to(hmenu, CMD_PIN, if pinned { "Unpin (Auto-Collapse)" } else { "Pin Open (Expanded)" });
+        let teal = (45, 212, 191);
+        let silver = (226, 232, 240);
+        let coral = (252, 165, 165);
 
-        // 2) Focus & Soundscape submenu
+        // Pos 0: Top-level Sign In (never buried!)
+        add_to(hmenu, CMD_CLOUD_APP, "Sign In — Sync Phone && AI");
+        set_pos_icon(0, 0, teal);
+        sep(hmenu); // Pos 1
+
+        // Pos 2: Pin toggle
+        add_to(hmenu, CMD_PIN, if pinned { "Unpin (Auto-Collapse)" } else { "Pin Open (Expanded)" });
+        set_pos_icon(2, 1, silver);
+
+        // Pos 3: Focus & Soundscape submenu
         let sub_focus = CreatePopupMenu();
         add_to(sub_focus, CMD_FOCUS, if focus_on { "Pause 25m Focus" } else { "Start 25m Pomodoro Focus" });
         add_to(sub_focus, CMD_AUDIO, if audio_on { "Mute Soundscape" } else { "Play Soundscape (Brown / Binaural)" });
         add_sub(hmenu, sub_focus, "Focus && Soundscape");
-        sep(hmenu);
+        set_pos_icon(3, 2, silver);
+        sep(hmenu); // Pos 4
 
-        // 3) Appearance submenu (4 themes)
+        // Pos 5: Appearance submenu (4 themes)
         let sub_theme = CreatePopupMenu();
         add_to(sub_theme, CMD_THEME_NILE, "Nile Dusk (Default Dark)");
         add_to(sub_theme, CMD_THEME_SIWA, "Siwa Linen (Daytime Light)");
         add_to(sub_theme, CMD_THEME_WASHI, "Washi Dark (Japanese)");
         add_to(sub_theme, CMD_THEME_CAIRO, "Cairo Sand (Warm)");
         add_sub(hmenu, sub_theme, "Appearance");
+        set_pos_icon(5, 3, silver);
 
-        // 4) Language submenu (clean labels, zero BiDi paren flip)
+        // Pos 6: Language submenu
         let sub_lang = CreatePopupMenu();
         add_to(sub_lang, CMD_PERSONA_EG, "Arabic / Egyptian");
         add_to(sub_lang, CMD_PERSONA_KYOTO, "English — Kyoto Calm");
         add_to(sub_lang, CMD_PERSONA_DATA, "Numbers Only — Pure Data");
         add_sub(hmenu, sub_lang, "Language");
+        set_pos_icon(6, 4, silver);
 
-        // 5) Wanis & Cloud submenu
+        // Pos 7: Wanis & Cloud submenu
         let sub_cloud = CreatePopupMenu();
         add_to(sub_cloud, CMD_WANIS_CARD, "Copy Wanis Care Card for WhatsApp");
         add_to(sub_cloud, CMD_NET_RESCUE, "Network Rescue — Wi-Fi / Router / DNS");
@@ -1542,15 +1794,18 @@ mod win32_overlay {
         add_to(sub_cloud, CMD_CLOUD_APP, "Mobile Cloud Hub (/app)");
         add_to(sub_cloud, CMD_MCP_SETUP, "Connect AI / MCP (Claude, ChatGPT)");
         add_sub(hmenu, sub_cloud, "Wanis && Cloud");
-        sep(hmenu);
+        set_pos_icon(7, 5, teal);
+        sep(hmenu); // Pos 8
 
-        // 6) Studio, Guide & Help submenu + Exit
+        // Pos 9: Studio, Guide & Help submenu + Pos 10: Exit
         let sub_help = CreatePopupMenu();
         add_to(sub_help, CMD_STUDIO, "Open Theme && Charm Studio");
         add_to(sub_help, CMD_GUIDE, "Show Quick Guide Inside Card");
         add_to(sub_help, CMD_HELP, "Help, Shortcuts && Support");
         add_sub(hmenu, sub_help, "Studio, Guide && Help");
+        set_pos_icon(9, 6, silver);
         add_to(hmenu, CMD_EXIT, "Exit Maqam Pulse");
+        set_pos_icon(10, 7, coral);
 
         let mut pt: POINT = mem::zeroed();
         let _ = GetCursorPos(&mut pt);
@@ -1567,6 +1822,9 @@ mod win32_overlay {
             }
         });
         let _ = DestroyMenu(hmenu);
+        for bmp in icons {
+            let _ = DeleteObject(bmp);
+        }
 
         if cmd == CMD_EXIT {
             let _ = DestroyWindow(hwnd);
@@ -1739,9 +1997,18 @@ mod win32_overlay {
                 let x = (l_param & 0xFFFF) as i16 as i32;
                 let y = ((l_param >> 16) & 0xFFFF) as i16 as i32;
                 let mut changed = false;
+                let mut open_cloud_app = false;
                 STATE.with(|cell| {
                     if let Some(s) = cell.borrow_mut().as_mut() {
-                        if s.expanded && y >= EXPANDED_H - 48 {
+                        if s.expanded && s.show_onboarding {
+                            if (114..=176).contains(&y) || (y >= EXPANDED_H - 48 && x < 234) {
+                                open_cloud_app = true;
+                            } else if y >= EXPANDED_H - 48 && x >= 234 {
+                                mark_onboarded();
+                                s.show_onboarding = false;
+                                changed = true;
+                            }
+                        } else if s.expanded && y >= EXPANDED_H - 48 {
                             if x < 82 {
                                 s.toggle_pomodoro();
                                 changed = true;
@@ -1763,15 +2030,15 @@ mod win32_overlay {
                                 record_ui_interaction("ui_pin");
                                 changed = true;
                             } else {
-                                if s.show_onboarding {
-                                    mark_onboarded();
-                                }
-                                s.show_onboarding = !s.show_onboarding;
+                                s.show_onboarding = true;
                                 changed = true;
                             }
                         }
                     }
                 });
+                if open_cloud_app {
+                    open_url_native(hwnd, "https://maqam-pulse-relay.safy-eg.workers.dev/app");
+                }
                 if changed {
                     let _ = InvalidateRect(hwnd, ptr::null(), 0);
                 }
