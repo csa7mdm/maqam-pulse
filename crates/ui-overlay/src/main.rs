@@ -337,6 +337,7 @@ mod win32_overlay {
     const DT_CENTER: u32 = 0x0001;
     const DT_RIGHT: u32 = 0x0002;
     const DT_LEFT: u32 = 0x0000;
+    const DT_END_ELLIPSIS: u32 = 0x0000_8000;
     const DT_RTLREADING: u32 = 0x0002_0000;
     const FW_SEMIBOLD: i32 = 600;
     const FW_NORMAL: i32 = 400;
@@ -1825,102 +1826,211 @@ try {
             let main_x0 = if s.wide_deck { 324 } else { 14 };
             let main_x1 = w - 14;
 
-            // Helper: paint Native Sound & Market panel inside any rect [lx0..lx1]
+            // Isolated Neuro-Calm Sanctuary Palette (NEVER turns alarm-red when RAM/CPU spikes!)
+            let zen_teal: u32 = 0x00D4_EA5E; // RGB(94, 234, 212) — calm Sage-Teal
+            let zen_orb_bg: u32 = 0x002B_2B12; // RGB(18, 43, 43)
+            let zen_row_bg: u32 = 0x0025_2113; // RGB(19, 33, 37)
+            let zen_purple: u32 = 0x00F7_55A8; // RGB(168, 85, 247) — Anghami dot
+            let zen_green: u32 = 0x0054_B91D;  // RGB(29, 185, 84)  — Spotify dot
+
+            // Helper: paint Neuro-Calm Borderless Sound & Market Sanctuary inside [lx0..lx1]
             let paint_sound_panel = |hdc: HDC, lx0: i32, lx1: i32| {
                 let lw = lx1 - lx0;
-                let b_np = CreateSolidBrush(surface);
-                let p_np = CreatePen(PS_SOLID, 1, if s.audio_enabled { accent } else { border });
-                let ob = SelectObject(hdc, b_np);
-                let op = SelectObject(hdc, p_np);
-                let _ = RoundRect(hdc, lx0, 46, lx1, 96, 12, 12);
+
+                // 1. Breathing Circular Play/Pause Orb (Left: lx0+2..lx0+40, y=50..88)
+                let orb_x1 = lx0 + 2;
+                let orb_y1 = 50;
+                let orb_x2 = lx0 + 40;
+                let orb_y2 = 88;
+                let b_orb = CreateSolidBrush(if s.audio_enabled { zen_orb_bg } else { surface });
+                let p_orb = CreatePen(PS_SOLID, 2, zen_teal);
+                let ob = SelectObject(hdc, b_orb);
+                let op = SelectObject(hdc, p_orb);
+                let _ = Ellipse(hdc, orb_x1, orb_y1, orb_x2, orb_y2);
                 SelectObject(hdc, ob);
                 SelectObject(hdc, op);
-                let _ = DeleteObject(b_np);
-                let _ = DeleteObject(p_np);
+                let _ = DeleteObject(b_orb);
+                let _ = DeleteObject(p_orb);
 
+                // Vector Pause bars or Play glyph inside Orb
+                let b_ic = CreateSolidBrush(zen_teal);
+                if s.audio_enabled {
+                    let r1 = RECT { left: orb_x1 + 13, top: orb_y1 + 12, right: orb_x1 + 17, bottom: orb_y2 - 12 };
+                    let r2 = RECT { left: orb_x1 + 21, top: orb_y1 + 12, right: orb_x1 + 25, bottom: orb_y2 - 12 };
+                    let _ = FillRect(hdc, &r1, b_ic);
+                    let _ = FillRect(hdc, &r2, b_ic);
+                } else {
+                    let _ = SetTextColor(hdc, zen_teal);
+                    let mut rp = RECT { left: orb_x1 + 2, top: orb_y1, right: orb_x2, bottom: orb_y2 };
+                    let pw = to_wide("▶");
+                    let _ = DrawTextW(hdc, pw.as_ptr(), -1, &mut rp, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+                }
+                let _ = DeleteObject(b_ic);
+
+                // Clean 2-Line Poetic Title (Zero DSP Jargon, DT_END_ELLIPSIS)
                 SelectObject(hdc, font_main);
                 let _ = SetTextColor(hdc, fg);
-                let np_title = match &s.soundscape {
-                    SoundscapePreset::FlowSequencer(_) | SoundscapePreset::WavFile(_) => "MOODFORM · Deep Focus Vol. 01",
-                    SoundscapePreset::BrownNoise => "Calm Brown Noise (Neuro-Safe)",
-                    SoundscapePreset::PinkNoise => "Soft Pink Noise (Gentle Flow)",
-                    SoundscapePreset::BioPerformanceMaqam => "Bio-Performance Maqam Flow",
-                    _ => "Calm Focus Soundscape",
+                let (np_title, np_sub) = match &s.soundscape {
+                    SoundscapePreset::FlowSequencer(_) | SoundscapePreset::WavFile(_) => {
+                        ("Deep Focus Vol. 01", "MOODFORM · Seamless Flow")
+                    }
+                    SoundscapePreset::BrownNoise => ("Warm Brown Noise", "Neuro-Safe · Deep Calm"),
+                    SoundscapePreset::PinkNoise => ("Soft Pink Noise", "Gentle Ambient Layer"),
+                    SoundscapePreset::BioPerformanceMaqam => ("Maqam Bio-Flow", "Living Calm Harmony"),
+                    _ => ("Calm Focus Sanctuary", "Maqam Pulse Audio"),
                 };
-                let mut r_nt = RECT { left: lx0 + 10, top: 52, right: lx1 - 68, bottom: 70 };
+                let mut r_nt = RECT { left: lx0 + 48, top: 52, right: lx1 - 4, bottom: 70 };
                 let ntw = to_wide(np_title);
-                let _ = DrawTextW(hdc, ntw.as_ptr(), -1, &mut r_nt, DT_SINGLELINE | DT_LEFT);
+                let _ = DrawTextW(hdc, ntw.as_ptr(), -1, &mut r_nt, DT_SINGLELINE | DT_LEFT | DT_END_ELLIPSIS);
 
                 SelectObject(hdc, font_sub);
-                let _ = SetTextColor(hdc, if s.audio_enabled { accent } else { muted });
+                let _ = SetTextColor(hdc, if s.audio_enabled { zen_teal } else { muted });
+                let mut r_ns = RECT { left: lx0 + 48, top: 71, right: lx1 - 4, bottom: 88 };
+                let nsw = to_wide(np_sub);
+                let _ = DrawTextW(hdc, nsw.as_ptr(), -1, &mut r_ns, DT_SINGLELINE | DT_LEFT | DT_END_ELLIPSIS);
+
+                // 2. Rounded Tactile Volume Scrubber (y = 100..118)
                 let vol_pct = (s.player.volume() * 100.0).round() as i32;
-                let np_sub = if s.audio_enabled {
-                    format!("● Playing · Vol {vol_pct}% · 5s Cosine Crossfade")
-                } else {
-                    format!("Paused · Vol {vol_pct}% · Click Play")
-                };
-                let mut r_ns = RECT { left: lx0 + 10, top: 72, right: lx1 - 68, bottom: 90 };
-                let nsw = to_wide(&np_sub);
-                let _ = DrawTextW(hdc, nsw.as_ptr(), -1, &mut r_ns, DT_SINGLELINE | DT_LEFT);
+                let _ = SetTextColor(hdc, muted);
+                let mut r_vl = RECT { left: lx0 + 2, top: 100, right: lx0 + 48, bottom: 118 };
+                let vlw = to_wide("Volume");
+                let _ = DrawTextW(hdc, vlw.as_ptr(), -1, &mut r_vl, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
-                draw_pill_btn(
-                    hdc,
-                    RECT { left: lx1 - 62, top: 58, right: lx1 - 8, bottom: 84 },
-                    if s.audio_enabled { "Pause" } else { "Play" },
-                    if s.audio_enabled { accent } else { bg },
-                    accent,
-                    if s.audio_enabled { bg } else { accent },
-                );
+                let tr_x1 = lx0 + 52;
+                let tr_x2 = lx1 - 36;
+                let tr_w = (tr_x2 - tr_x1).max(20);
+                let fill_x = tr_x1 + (tr_w * vol_pct.clamp(0, 100) / 100);
+                let b_trk = CreateSolidBrush(surface);
+                let p_trk = CreatePen(PS_SOLID, 1, surface);
+                let otb = SelectObject(hdc, b_trk);
+                let otp = SelectObject(hdc, p_trk);
+                let _ = RoundRect(hdc, tr_x1, 106, tr_x2, 113, 6, 6);
+                SelectObject(hdc, otb);
+                SelectObject(hdc, otp);
+                let _ = DeleteObject(b_trk);
+                let _ = DeleteObject(p_trk);
 
-                // Source Switcher Pills (y = 102..126)
-                let third = (lw - 12) / 3;
+                let b_fil = CreateSolidBrush(zen_teal);
+                let p_fil = CreatePen(PS_SOLID, 1, zen_teal);
+                let ofb = SelectObject(hdc, b_fil);
+                let ofp = SelectObject(hdc, p_fil);
+                if fill_x > tr_x1 + 3 {
+                    let _ = RoundRect(hdc, tr_x1, 106, fill_x, 113, 6, 6);
+                }
+                SelectObject(hdc, ofb);
+                SelectObject(hdc, ofp);
+                let _ = DeleteObject(b_fil);
+                let _ = DeleteObject(p_fil);
+
+                // Glowing circular thumb
+                let b_th = CreateSolidBrush(fg);
+                let p_th = CreatePen(PS_SOLID, 2, zen_teal);
+                let othb = SelectObject(hdc, b_th);
+                let othp = SelectObject(hdc, p_th);
+                let tx = fill_x.clamp(tr_x1 + 5, tr_x2 - 5);
+                let _ = Ellipse(hdc, tx - 5, 104, tx + 5, 114);
+                SelectObject(hdc, othb);
+                SelectObject(hdc, othp);
+                let _ = DeleteObject(b_th);
+                let _ = DeleteObject(p_th);
+
+                let _ = SetTextColor(hdc, zen_teal);
+                let mut r_vp = RECT { left: lx1 - 32, top: 100, right: lx1, bottom: 118 };
+                let vpw = to_wide(&format!("{vol_pct}%"));
+                let _ = DrawTextW(hdc, vpw.as_ptr(), -1, &mut r_vp, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+
+                // 3. Borderless Segmented Source Capsule (1 soft pill container, y = 126..152)
+                let b_seg = CreateSolidBrush(bg);
+                let p_seg = CreatePen(PS_SOLID, 1, border);
+                let osb = SelectObject(hdc, b_seg);
+                let osp = SelectObject(hdc, p_seg);
+                let _ = RoundRect(hdc, lx0, 126, lx1, 152, 14, 14);
+                SelectObject(hdc, osb);
+                SelectObject(hdc, osp);
+                let _ = DeleteObject(b_seg);
+                let _ = DeleteObject(p_seg);
+
+                let third = (lw - 6) / 3;
                 let is_flow = matches!(s.soundscape, SoundscapePreset::FlowSequencer(_) | SoundscapePreset::WavFile(_));
                 let is_brown = s.soundscape == SoundscapePreset::BrownNoise;
                 let is_pink = s.soundscape == SoundscapePreset::PinkNoise;
-                draw_pill_btn(hdc, RECT { left: lx0, top: 102, right: lx0 + third, bottom: 126 }, "Flow WAV", surface, if is_flow { accent } else { border }, if is_flow { accent } else { fg });
-                draw_pill_btn(hdc, RECT { left: lx0 + third + 6, top: 102, right: lx0 + third * 2 + 6, bottom: 126 }, "Brown", surface, if is_brown { warn_c } else { border }, if is_brown { warn_c } else { fg });
-                draw_pill_btn(hdc, RECT { left: lx0 + third * 2 + 12, top: 102, right: lx1, bottom: 126 }, "Pink", surface, if is_pink { accent } else { border }, if is_pink { accent } else { fg });
+                let segs = [
+                    (0, if is_flow { "● Flow" } else { "Flow" }, is_flow),
+                    (1, if is_brown { "● Brown" } else { "Warm Brown" }, is_brown),
+                    (2, if is_pink { "● Pink" } else { "Soft Pink" }, is_pink),
+                ];
+                for (si, lbl, active) in segs {
+                    let sx1 = lx0 + 3 + si * third;
+                    let sx2 = if si == 2 { lx1 - 3 } else { sx1 + third };
+                    if active {
+                        let ba = CreateSolidBrush(zen_orb_bg);
+                        let pa = CreatePen(PS_SOLID, 1, zen_orb_bg);
+                        let oab = SelectObject(hdc, ba);
+                        let oap = SelectObject(hdc, pa);
+                        let _ = RoundRect(hdc, sx1, 129, sx2, 149, 11, 11);
+                        SelectObject(hdc, oab);
+                        SelectObject(hdc, oap);
+                        let _ = DeleteObject(ba);
+                        let _ = DeleteObject(pa);
+                    }
+                    let _ = SetTextColor(hdc, if active { zen_teal } else { muted });
+                    let mut rs = RECT { left: sx1, top: 128, right: sx2, bottom: 150 };
+                    let sw = to_wide(lbl);
+                    let _ = DrawTextW(hdc, sw.as_ptr(), -1, &mut rs, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+                }
 
-                // Interactive Volume Bar (y = 134..152)
+                // 4. Quiet Borderless Curated Sanctuary Rows (y = 162..246)
                 let _ = SetTextColor(hdc, muted);
-                let mut r_vl = RECT { left: lx0, top: 134, right: lx0 + 54, bottom: 152 };
-                let vlw = to_wide(&format!("Vol {vol_pct}%"));
-                let _ = DrawTextW(hdc, vlw.as_ptr(), -1, &mut r_vl, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
-                draw_hairline_bar(
-                    hdc,
-                    RECT { left: lx0 + 58, top: 140, right: lx1, bottom: 147 },
-                    vol_pct as f32,
-                    surface,
-                    accent,
-                );
+                let mut rk = RECT { left: lx0 + 4, top: 160, right: lx1, bottom: 174 };
+                let kw = to_wide("CURATED SANCTUARY");
+                let _ = DrawTextW(hdc, kw.as_ptr(), -1, &mut rk, DT_SINGLELINE | DT_LEFT);
 
-                // Live D1 Marketplace Cards (y = 158..238)
                 let items_snap = s.market_items.lock().map(|g| g.clone()).unwrap_or_default();
                 for (idx, it) in items_snap.iter().take(2).enumerate() {
-                    let cy1 = 158 + (idx as i32) * 42;
-                    let cy2 = cy1 + 36;
-                    let bc = CreateSolidBrush(surface);
-                    let pc = CreatePen(PS_SOLID, 1, if idx == 0 { accent } else { border });
-                    let obc = SelectObject(hdc, bc);
-                    let opc = SelectObject(hdc, pc);
-                    let _ = RoundRect(hdc, lx0, cy1, lx1, cy2, 10, 10);
-                    SelectObject(hdc, obc);
-                    SelectObject(hdc, opc);
-                    let _ = DeleteObject(bc);
-                    let _ = DeleteObject(pc);
+                    let cy1 = 178 + (idx as i32) * 38;
+                    let cy2 = cy1 + 34;
+                    if idx == 0 {
+                        let bc = CreateSolidBrush(zen_row_bg);
+                        let pc = CreatePen(PS_SOLID, 1, zen_row_bg);
+                        let obc = SelectObject(hdc, bc);
+                        let opc = SelectObject(hdc, pc);
+                        let _ = RoundRect(hdc, lx0, cy1, lx1, cy2, 10, 10);
+                        SelectObject(hdc, obc);
+                        SelectObject(hdc, opc);
+                        let _ = DeleteObject(bc);
+                        let _ = DeleteObject(pc);
+                    }
+                    // Subtle platform dot
+                    let dot_c = match it.source.as_str() {
+                        "spotify" => zen_green,
+                        "anghami" => zen_purple,
+                        _ => zen_teal,
+                    };
+                    let bd = CreateSolidBrush(dot_c);
+                    let pd = CreatePen(PS_SOLID, 1, dot_c);
+                    let odb = SelectObject(hdc, bd);
+                    let odp = SelectObject(hdc, pd);
+                    let _ = Ellipse(hdc, lx0 + 10, cy1 + 13, lx0 + 17, cy1 + 20);
+                    SelectObject(hdc, odb);
+                    SelectObject(hdc, odp);
+                    let _ = DeleteObject(bd);
+                    let _ = DeleteObject(pd);
 
-                    let _ = SetTextColor(hdc, fg);
-                    let mut rt = RECT { left: lx0 + 8, top: cy1 + 4, right: lx1 - 52, bottom: cy1 + 19 };
+                    let _ = SetTextColor(hdc, if idx == 0 { fg } else { muted });
+                    let mut rt = RECT { left: lx0 + 24, top: cy1 + 3, right: lx1 - 52, bottom: cy1 + 18 };
                     let tw = to_wide(&it.title);
-                    let _ = DrawTextW(hdc, tw.as_ptr(), -1, &mut rt, DT_SINGLELINE | DT_LEFT);
+                    let _ = DrawTextW(hdc, tw.as_ptr(), -1, &mut rt, DT_SINGLELINE | DT_LEFT | DT_END_ELLIPSIS);
 
                     let _ = SetTextColor(hdc, muted);
-                    let mut rs = RECT { left: lx0 + 8, top: cy1 + 19, right: lx1 - 52, bottom: cy2 - 2 };
+                    let mut rs = RECT { left: lx0 + 24, top: cy1 + 18, right: lx1 - 52, bottom: cy2 - 2 };
                     let sw = to_wide(&it.subtitle);
-                    let _ = DrawTextW(hdc, sw.as_ptr(), -1, &mut rs, DT_SINGLELINE | DT_LEFT);
+                    let _ = DrawTextW(hdc, sw.as_ptr(), -1, &mut rs, DT_SINGLELINE | DT_LEFT | DT_END_ELLIPSIS);
 
-                    let tag = if it.source == "local" || it.source == "youtube" { "Play" } else { "Open" };
-                    draw_pill_btn(hdc, RECT { left: lx1 - 48, top: cy1 + 7, right: lx1 - 6, bottom: cy2 - 7 }, tag, bg, border, accent);
+                    let _ = SetTextColor(hdc, if idx == 0 && s.audio_enabled { zen_teal } else { muted });
+                    let mut ra = RECT { left: lx1 - 50, top: cy1, right: lx1 - 8, bottom: cy2 };
+                    let act_lbl = if idx == 0 && s.audio_enabled { "Playing" } else { "▶" };
+                    let aw = to_wide(act_lbl);
+                    let _ = DrawTextW(hdc, aw.as_ptr(), -1, &mut ra, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
                 }
             };
 
@@ -2116,26 +2226,31 @@ try {
                             let _ = SetTextColor(hdc, warn_c);
                             let mut r_top = RECT { left: rx, top: cur_y + 36, right: main_x1 - 8, bottom: cur_y + 52 };
                             let t_top = to_wide(&s.top_ram_label);
-                            let _ = DrawTextW(hdc, t_top.as_ptr(), -1, &mut r_top, DT_SINGLELINE | DT_LEFT);
+                            let _ = DrawTextW(hdc, t_top.as_ptr(), -1, &mut r_top, DT_SINGLELINE | DT_LEFT | DT_END_ELLIPSIS);
                             cur_y += 64;
                         }
                         WidgetBlock::Disks => {
                             let _ = SetTextColor(hdc, muted);
-                            for (name, used, total, is_low) in s.drives.iter().take(2) {
+                            let drive_limit = if s.wide_deck { 3 } else { 2 };
+                            for (name, used, total, is_low) in s.drives.iter().take(drive_limit) {
                                 let pct = (*used / total.max(0.1)) * 100.0;
                                 let row = format!("{} {:.0}/{:.0} GB", name, used, total);
                                 let mut rc = RECT { left: main_x0 + 2, top: cur_y, right: main_x0 + 136, bottom: cur_y + 16 };
                                 let rw = to_wide(&row);
                                 let _ = DrawTextW(hdc, rw.as_ptr(), -1, &mut rc, DT_SINGLELINE | DT_LEFT);
-                                let bar_color = if *is_low { s.theme.accent_alert.to_colorref() } else { accent };
+                                let bar_color = if *is_low { s.theme.accent_alert.to_colorref() } else { zen_teal };
                                 draw_hairline_bar(hdc, RECT { left: main_x0 + 140, top: cur_y + 6, right: main_x1, bottom: cur_y + 10 }, pct, surface, bar_color);
-                                cur_y += 18;
+                                cur_y += 19;
                             }
-                            cur_y += 6;
+                            cur_y += 8;
                         }
                         WidgetBlock::SoundStrip => {
+                            // Zero redundancy: skip duplicate SoundStrip on right when Wide Deck already shows the full Zen Sanctuary on the left!
+                            if s.wide_deck {
+                                continue;
+                            }
                             let b_s = CreateSolidBrush(surface);
-                            let p_s = CreatePen(PS_SOLID, 1, if s.audio_enabled { accent } else { border });
+                            let p_s = CreatePen(PS_SOLID, 1, if s.audio_enabled { zen_teal } else { border });
                             let obs = SelectObject(hdc, b_s);
                             let ops = SelectObject(hdc, p_s);
                             let _ = RoundRect(hdc, main_x0, cur_y, main_x1, cur_y + 34, 10, 10);
@@ -2150,10 +2265,10 @@ try {
                             } else {
                                 format!("♪ Sound Ready · Vol {vol_pct}% · Click Sound Tab")
                             };
-                            let _ = SetTextColor(hdc, if s.audio_enabled { accent } else { fg });
+                            let _ = SetTextColor(hdc, if s.audio_enabled { zen_teal } else { fg });
                             let mut rs = RECT { left: main_x0 + 10, top: cur_y, right: main_x1 - 10, bottom: cur_y + 34 };
                             let sw = to_wide(&lbl);
-                            let _ = DrawTextW(hdc, sw.as_ptr(), -1, &mut rs, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+                            let _ = DrawTextW(hdc, sw.as_ptr(), -1, &mut rs, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
                             cur_y += 40;
                         }
                         WidgetBlock::DevicesFocus => {
@@ -2212,11 +2327,27 @@ try {
                 let split = main_x0 + (main_x1 - main_x0) * 62 / 100;
                 draw_pill_btn(hdc, RECT { left: main_x0, top: by1, right: split - 4, bottom: by2 }, "Sign In / Cloud Hub", surface, accent, accent);
                 draw_pill_btn(hdc, RECT { left: split + 4, top: by1, right: main_x1, bottom: by2 }, "Got it", surface, border, fg);
+            } else if s.wide_deck {
+                // Wide Deck: 4 clean airy tabs on the right (no duplicate Sound pill!)
+                let bw = (main_x1 - main_x0 - 18) / 4;
+                let tabs: [(&str, bool, bool); 4] = [
+                    ("Pulse", s.active_view == ActiveView::Pulse, false),
+                    ("Themes", s.active_view == ActiveView::Themes, false),
+                    (if s.pomodoro.phase == PomodoroPhase::Focus { "Pause" } else { "Focus" }, s.pomodoro.phase == PomodoroPhase::Focus, true),
+                    ("Guide", s.active_view == ActiveView::Guide, false),
+                ];
+                for (i, (lbl, is_act, is_warm)) in tabs.iter().enumerate() {
+                    let bx1 = main_x0 + (i as i32) * (bw + 6);
+                    let bx2 = if i == 3 { main_x1 } else { bx1 + bw };
+                    let bcol = if *is_act { if *is_warm { warn_c } else { zen_teal } } else { border };
+                    let tcol = if *is_act { if *is_warm { warn_c } else { zen_teal } } else { fg };
+                    draw_pill_btn(hdc, RECT { left: bx1, top: by1, right: bx2, bottom: by2 }, lbl, surface, bcol, tcol);
+                }
             } else {
                 let bw = (main_x1 - main_x0 - 24) / 5;
                 let tabs: [(&str, bool, bool); 5] = [
                     ("Pulse", s.active_view == ActiveView::Pulse, false),
-                    (if s.audio_enabled { "Sound ●" } else { "Sound" }, s.active_view == ActiveView::Sound || s.wide_deck, false),
+                    (if s.audio_enabled { "Sound ●" } else { "Sound" }, s.active_view == ActiveView::Sound, false),
                     ("Themes", s.active_view == ActiveView::Themes, false),
                     (if s.pomodoro.phase == PomodoroPhase::Focus { "Pause" } else { "Focus" }, s.pomodoro.phase == PomodoroPhase::Focus, true),
                     ("Guide", s.active_view == ActiveView::Guide, false),
@@ -2224,8 +2355,8 @@ try {
                 for (i, (lbl, is_act, is_warm)) in tabs.iter().enumerate() {
                     let bx1 = main_x0 + (i as i32) * (bw + 6);
                     let bx2 = if i == 4 { main_x1 } else { bx1 + bw };
-                    let bcol = if *is_act { if *is_warm { warn_c } else { accent } } else { border };
-                    let tcol = if *is_act { if *is_warm { warn_c } else { accent } } else { fg };
+                    let bcol = if *is_act { if *is_warm { warn_c } else { zen_teal } } else { border };
+                    let tcol = if *is_act { if *is_warm { warn_c } else { zen_teal } } else { fg };
                     draw_pill_btn(hdc, RECT { left: bx1, top: by1, right: bx2, bottom: by2 }, lbl, surface, bcol, tcol);
                 }
             }
@@ -3152,31 +3283,37 @@ try {
                         let main_x0 = if s.wide_deck { 324 } else { 14 };
                         let main_x1 = w - 14;
 
-                        // Helper: handle click inside Sound & Market panel [lx0..lx1]
+                        // Helper: handle click inside Neuro-Calm Sound Sanctuary [lx0..lx1]
                         let handle_sound_click = |s: &mut OverlayState, lx0: i32, lx1: i32, cx: i32, cy: i32, open_url: &mut Option<String>| -> bool {
                             let lw = lx1 - lx0;
-                            if (50..=92).contains(&cy) && cx >= lx1 - 68 {
+                            // 1. Play/Pause Circular Orb (or hero title click)
+                            if (48..=92).contains(&cy) && cx <= lx0 + 48 {
                                 s.toggle_audio();
                                 return true;
                             }
-                            if (100..=128).contains(&cy) {
-                                let third = (lw - 12) / 3;
-                                if cx < lx0 + third + 3 {
+                            // 2. Rounded Volume Scrubber (y = 98..122)
+                            if (98..=122).contains(&cy) && cx >= lx0 + 48 {
+                                let tr_x1 = lx0 + 52;
+                                let tr_x2 = lx1 - 36;
+                                let ratio = ((cx - tr_x1) as f32 / ((tr_x2 - tr_x1).max(1) as f32)).clamp(0.05, 1.0);
+                                s.player.set_volume(ratio);
+                                return true;
+                            }
+                            // 3. Segmented Capsule (y = 124..154)
+                            if (124..=154).contains(&cy) {
+                                let third = (lw - 6) / 3;
+                                if cx < lx0 + 3 + third {
                                     s.start_flow_sequencer();
-                                } else if cx < lx0 + third * 2 + 9 {
+                                } else if cx < lx0 + 3 + third * 2 {
                                     s.set_source(SoundscapePreset::BrownNoise);
                                 } else {
                                     s.set_source(SoundscapePreset::PinkNoise);
                                 }
                                 return true;
                             }
-                            if (130..=154).contains(&cy) && cx >= lx0 + 54 {
-                                let ratio = ((cx - (lx0 + 58)) as f32 / ((lx1 - (lx0 + 58)).max(1) as f32)).clamp(0.05, 1.0);
-                                s.player.set_volume(ratio);
-                                return true;
-                            }
-                            if (156..=236).contains(&cy) {
-                                let idx = ((cy - 158) / 42).max(0) as usize;
+                            // 4. Curated Sanctuary Rows (y = 176..248)
+                            if (176..=248).contains(&cy) {
+                                let idx = ((cy - 178) / 38).max(0) as usize;
                                 let item = s.market_items.lock().ok().and_then(|g| g.get(idx).cloned());
                                 if let Some(it) = item {
                                     if it.source == "local" || it.source == "youtube" {
@@ -3212,19 +3349,33 @@ try {
                         }
 
                         if y >= EXPANDED_H - 48 && x >= main_x0 {
-                            let bw = (main_x1 - main_x0 - 24) / 5;
                             let rel = x - main_x0;
+                            if s.wide_deck {
+                                let bw = (main_x1 - main_x0 - 18) / 4;
+                                if rel < bw + 3 {
+                                    s.active_view = ActiveView::Pulse;
+                                    s.show_onboarding = false;
+                                } else if rel < (bw + 6) * 2 {
+                                    s.active_view = ActiveView::Themes;
+                                    s.edit_mode = false;
+                                } else if rel < (bw + 6) * 3 {
+                                    s.toggle_pomodoro();
+                                } else {
+                                    s.active_view = ActiveView::Guide;
+                                    s.show_onboarding = true;
+                                    s.edit_mode = false;
+                                }
+                                changed = true;
+                                return;
+                            }
+                            let bw = (main_x1 - main_x0 - 24) / 5;
                             if rel < bw + 3 {
                                 s.active_view = ActiveView::Pulse;
                                 s.show_onboarding = false;
                                 changed = true;
                             } else if rel < (bw + 6) * 2 {
-                                if s.wide_deck {
-                                    s.toggle_audio();
-                                } else {
-                                    s.active_view = ActiveView::Sound;
-                                    s.edit_mode = false;
-                                }
+                                s.active_view = ActiveView::Sound;
+                                s.edit_mode = false;
                                 changed = true;
                             } else if rel < (bw + 6) * 3 {
                                 s.active_view = ActiveView::Themes;
