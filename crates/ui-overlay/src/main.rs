@@ -297,6 +297,7 @@ mod win32_overlay {
     const CMD_BIO_MUSIC: i32 = 104;
     const CMD_OPEN_AUDIO_CACHE: i32 = 105;
     const CMD_OPEN_MOODFORM: i32 = 106;
+    const CMD_OPEN_MARKET: i32 = 107;
     const CMD_SRC_SEQ: i32 = 110;
     const CMD_SRC_BROWN: i32 = 111;
     const CMD_SRC_PINK: i32 = 112;
@@ -1902,6 +1903,74 @@ Start-Process -FilePath $dst
                 line(buf, 5, 6, 10, 6);
                 line(buf, 5, 9, 9, 9);
             }
+            8 => {
+                // Marketplace / AI 4-point star sparkle
+                line(buf, 8, 2, 8, 14);
+                line(buf, 2, 8, 14, 8);
+                line(buf, 5, 5, 11, 11);
+                line(buf, 11, 5, 5, 11);
+            }
+            9 => {
+                // Play triangle (Flow / YouTube)
+                for y in 4i32..=12i32 {
+                    let span = (4 - (y - 8).abs()).max(0);
+                    for x in 5..=(5 + span * 2) {
+                        px(buf, x, y, 240);
+                    }
+                }
+            }
+            10 => {
+                // Pomodoro clock
+                ring(buf, 8.0, 8.5, 5.0, false);
+                line(buf, 8, 8, 8, 5);
+                line(buf, 8, 8, 11, 8);
+                line(buf, 6, 2, 10, 2);
+            }
+            11 => {
+                // Folder (Audio Cache)
+                line(buf, 2, 4, 6, 4);
+                line(buf, 6, 4, 8, 6);
+                line(buf, 8, 6, 13, 6);
+                line(buf, 2, 4, 2, 12);
+                line(buf, 13, 6, 13, 12);
+                line(buf, 2, 12, 13, 12);
+            }
+            12 => {
+                // Active glowing indicator dot
+                ring(buf, 8.0, 8.0, 4.8, false);
+                for y in 6..=10 {
+                    for x in 6..=10 {
+                        px(buf, x, y, 245);
+                    }
+                }
+            }
+            13 => {
+                // Network / Wi-Fi arcs
+                ring(buf, 8.0, 12.0, 1.4, false);
+                for x in 4..=12 {
+                    let dx = (x - 8) as f32;
+                    let y = (8.5 + dx * dx * 0.08).round() as i32;
+                    px(buf, x, y, 235);
+                }
+                for x in 2..=14 {
+                    let dx = (x - 8) as f32;
+                    let y = (5.0 + dx * dx * 0.06).round() as i32;
+                    px(buf, x, y, 220);
+                }
+            }
+            14 => {
+                // 1-Click Update arrow
+                line(buf, 8, 2, 8, 11);
+                line(buf, 5, 8, 8, 11);
+                line(buf, 11, 8, 8, 11);
+                line(buf, 3, 13, 13, 13);
+            }
+            15 => {
+                // Care Card / WhatsApp bubble
+                ring(buf, 8.0, 7.5, 4.8, false);
+                line(buf, 4, 12, 2, 14);
+                line(buf, 2, 14, 6, 13);
+            }
             _ => {
                 // Exit: door + right arrow
                 line(buf, 3, 3, 7, 3);
@@ -1915,15 +1984,102 @@ Start-Process -FilePath $dst
         hbmp
     }
 
+    /// Dual-tone 16x16 rounded palette swatch chip for Theme submenu (Arc / Raycast style).
+    unsafe fn make_theme_swatch(bg: (u8, u8, u8), accent: (u8, u8, u8), active: bool) -> HGDIOBJ {
+        let bmi = BITMAPINFOHEADER {
+            bi_size: mem::size_of::<BITMAPINFOHEADER>() as u32,
+            bi_width: 16,
+            bi_height: -16,
+            bi_planes: 1,
+            bi_bit_count: 32,
+            bi_compression: BI_RGB,
+            bi_size_image: 16 * 16 * 4,
+            bi_x_pels_per_meter: 0,
+            bi_y_pels_per_meter: 0,
+            bi_clr_used: 0,
+            bi_clr_important: 0,
+        };
+        let mut bits: *mut c_void = ptr::null_mut();
+        let hbmp = CreateDIBSection(ptr::null_mut(), &bmi, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0);
+        if hbmp.is_null() || bits.is_null() {
+            return ptr::null_mut();
+        }
+        let buf = std::slice::from_raw_parts_mut(bits as *mut u32, 256);
+        buf.fill(0);
+        let put = |buf: &mut [u32], x: i32, y: i32, c: (u8, u8, u8), a: u8| {
+            let af = a as u32;
+            let pr = ((c.0 as u32) * af) / 255;
+            let pg = ((c.1 as u32) * af) / 255;
+            let pb = ((c.2 as u32) * af) / 255;
+            buf[(y * 16 + x) as usize] = (af << 24) | (pr << 16) | (pg << 8) | pb;
+        };
+        for y in 0..16 {
+            for x in 0..16 {
+                let dx = x as f32 + 0.5 - 8.0;
+                let dy = y as f32 + 0.5 - 8.0;
+                let d = (dx * dx + dy * dy).sqrt();
+                if d <= 5.2 {
+                    let col = if dx + dy <= 0.0 { bg } else { accent };
+                    put(buf, x, y, col, 245);
+                } else if d <= 6.8 && active {
+                    put(buf, x, y, (94, 234, 212), 240);
+                } else if d <= 6.2 {
+                    put(buf, x, y, (148, 163, 184), 140);
+                }
+            }
+        }
+        hbmp
+    }
+
+    /// 5 ascending volume micro-bars (level 1..=5) with active Sage-Teal highlight.
+    unsafe fn make_vol_bars(level: u8, active: bool) -> HGDIOBJ {
+        let bmi = BITMAPINFOHEADER {
+            bi_size: mem::size_of::<BITMAPINFOHEADER>() as u32,
+            bi_width: 16,
+            bi_height: -16,
+            bi_planes: 1,
+            bi_bit_count: 32,
+            bi_compression: BI_RGB,
+            bi_size_image: 16 * 16 * 4,
+            bi_x_pels_per_meter: 0,
+            bi_y_pels_per_meter: 0,
+            bi_clr_used: 0,
+            bi_clr_important: 0,
+        };
+        let mut bits: *mut c_void = ptr::null_mut();
+        let hbmp = CreateDIBSection(ptr::null_mut(), &bmi, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0);
+        if hbmp.is_null() || bits.is_null() {
+            return ptr::null_mut();
+        }
+        let buf = std::slice::from_raw_parts_mut(bits as *mut u32, 256);
+        buf.fill(0);
+        let lit = if active { (94u8, 234u8, 212u8) } else { (226u8, 232u8, 240u8) };
+        let dim = (71u8, 85u8, 105u8);
+        for i in 0..5u8 {
+            let x0 = 2 + (i as i32) * 3;
+            let h = 3 + (i as i32) * 2;
+            let col = if i < level { lit } else { dim };
+            let a = if i < level { 245u32 } else { 150u32 };
+            let pr = ((col.0 as u32) * a) / 255;
+            let pg = ((col.1 as u32) * a) / 255;
+            let pb = ((col.2 as u32) * a) / 255;
+            let pxv = (a << 24) | (pr << 16) | (pg << 8) | pb;
+            for y in (14 - h)..14 {
+                buf[(y * 16 + x0) as usize] = pxv;
+                buf[(y * 16 + x0 + 1) as usize] = pxv;
+            }
+        }
+        hbmp
+    }
+
     unsafe fn show_context_menu(hwnd: HWND) {
         enable_win11_dark_menus();
         let hmenu = CreatePopupMenu();
         if hmenu.is_null() {
             return;
         }
-        let mut icons: Vec<HGDIOBJ> = Vec::with_capacity(8);
-        let mut set_pos_icon = |pos: u32, kind: u8, rgb: (u8, u8, u8)| {
-            let bmp = make_menu_icon(kind, rgb);
+        let mut icons: Vec<HGDIOBJ> = Vec::with_capacity(40);
+        let mut set_menu_bmp = |menu: HMENU, pos: u32, bmp: HGDIOBJ| {
             if !bmp.is_null() {
                 icons.push(bmp);
                 let mii = MENUITEMINFOW {
@@ -1940,7 +2096,7 @@ Start-Process -FilePath $dst
                     cch: 0,
                     hbmp_item: bmp,
                 };
-                let _ = SetMenuItemInfoW(hmenu, pos, 1, &mii);
+                let _ = SetMenuItemInfoW(menu, pos, 1, &mii);
             }
         };
         let add_to = |menu: HMENU, id: i32, text: &str| {
@@ -1955,10 +2111,16 @@ Start-Process -FilePath $dst
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
         };
 
-        let (pinned, focus_on, _audio_on, bio_on) = STATE.with(|c| {
+        let (pinned, focus_on, _audio_on, bio_on, vol_pct, active_src, active_theme, active_persona) = STATE.with(|c| {
             c.borrow()
                 .as_ref()
                 .map(|s| {
+                    let src_id = match s.soundscape {
+                        SoundscapePreset::FlowSequencer(_) | SoundscapePreset::WavFile(_) => 0u8,
+                        SoundscapePreset::BrownNoise => 1u8,
+                        SoundscapePreset::PinkNoise => 2u8,
+                        _ => 3u8,
+                    };
                     (
                         s.pinned_expanded,
                         s.pomodoro.phase == PomodoroPhase::Focus,
@@ -1968,102 +2130,153 @@ Start-Process -FilePath $dst
                                 s.soundscape,
                                 SoundscapePreset::FlowSequencer(_) | SoundscapePreset::WavFile(_)
                             ),
+                        (s.player.volume() * 100.0).round() as i32,
+                        src_id,
+                        s.theme.id.clone(),
+                        s.persona.id.clone(),
                     )
                 })
-                .unwrap_or((false, false, false, false))
+                .unwrap_or((false, false, false, false, 60, 0, String::from("nile-dusk"), String::from("egyptian-zen")))
         });
 
-        let teal = (45, 212, 191);
+        let teal = (94, 234, 212);
+        let warm = (226, 184, 135);
+        let rose = (244, 114, 182);
         let silver = (226, 232, 240);
         let coral = (252, 165, 165);
 
         // Pos 0: Top-level Sign In (never buried!)
         add_to(hmenu, CMD_CLOUD_APP, "Sign In — Sync Phone && AI");
-        set_pos_icon(0, 0, teal);
+        set_menu_bmp(hmenu, 0, make_menu_icon(0, teal));
         sep(hmenu); // Pos 1
 
         // Pos 2: Pin toggle
         add_to(hmenu, CMD_PIN, if pinned { "Unpin (Auto-Collapse)" } else { "Pin Open (Expanded)" });
-        set_pos_icon(2, 1, silver);
+        set_menu_bmp(hmenu, 2, make_menu_icon(1, if pinned { teal } else { silver }));
 
-        // Pos 3: Focus & Soundscape submenu (with Volume & explicit Sound Source picker!)
+        // Pos 3: Focus & Soundscape submenu (full visual craft + active indicators)
         let sub_focus = CreatePopupMenu();
-        add_to(sub_focus, CMD_FOCUS, if focus_on { "Pause 25m Focus" } else { "Start 25m Pomodoro Focus" });
+        add_to(sub_focus, CMD_FOCUS, if focus_on { "Pause 25m Focus  ● Active" } else { "Start 25m Pomodoro Focus" });
+        set_menu_bmp(sub_focus, 0, make_menu_icon(10, if focus_on { teal } else { silver }));
         add_to(
             sub_focus,
             CMD_BIO_MUSIC,
             if bio_on {
-                "Stop Seamless Flow Music"
+                "Stop Seamless Flow Music  ● Playing"
             } else {
                 "Play Seamless Flow Music (6h Crossfade)"
             },
         );
-        sep(sub_focus);
+        set_menu_bmp(sub_focus, 1, make_menu_icon(9, if bio_on { teal } else { warm }));
+        add_to(sub_focus, CMD_OPEN_MARKET, "Browse Zen Marketplace (/market · YouTube / Spotify / Anghami)");
+        set_menu_bmp(sub_focus, 2, make_menu_icon(8, teal));
+        sep(sub_focus); // Pos 3
 
         let sub_vol = CreatePopupMenu();
-        add_to(sub_vol, CMD_VOL_20, "20% — Quiet Background");
-        add_to(sub_vol, CMD_VOL_40, "40% — Soft Focus");
-        add_to(sub_vol, CMD_VOL_60, "60% — Balanced (Default)");
-        add_to(sub_vol, CMD_VOL_80, "80% — Rich Immersion");
-        add_to(sub_vol, CMD_VOL_100, "100% — Full Studio");
-        add_sub(sub_focus, sub_vol, "Volume (or Scroll on Widget)");
+        let vol_items = [
+            (CMD_VOL_20, 1u8, 20, "20% — Quiet Background"),
+            (CMD_VOL_40, 2u8, 40, "40% — Soft Focus"),
+            (CMD_VOL_60, 3u8, 60, "60% — Balanced (Default)"),
+            (CMD_VOL_80, 4u8, 80, "80% — Rich Immersion"),
+            (CMD_VOL_100, 5u8, 100, "100% — Full Studio"),
+        ];
+        for (idx, (id, lvl, target, lbl)) in vol_items.iter().enumerate() {
+            let is_act = (vol_pct - *target).abs() <= 10;
+            let text = if is_act { format!("{lbl}  ●") } else { (*lbl).to_string() };
+            add_to(sub_vol, *id, &text);
+            set_menu_bmp(sub_vol, idx as u32, make_vol_bars(*lvl, is_act));
+        }
+        add_sub(sub_focus, sub_vol, &format!("Volume ({vol_pct}% · or Scroll on Widget)"));
+        set_menu_bmp(sub_focus, 4, make_vol_bars(((vol_pct / 20).clamp(1, 5)) as u8, true));
 
         let sub_src = CreatePopupMenu();
         let cached_count = list_cached_flow_wavs().len();
         add_to(
             sub_src,
             CMD_SRC_SEQ,
-            &format!("Seamless Flow Sequencer ({cached_count} cached stems)"),
+            &format!("Seamless Flow Sequencer ({cached_count} stems){}", if active_src == 0 { "  ●" } else { "" }),
         );
-        add_to(sub_src, CMD_SRC_BROWN, "Calm Brown Noise");
-        add_to(sub_src, CMD_SRC_PINK, "Soft Pink Noise");
-        sep(sub_src);
+        set_menu_bmp(sub_src, 0, make_menu_icon(2, if active_src == 0 { teal } else { silver }));
+        add_to(sub_src, CMD_SRC_BROWN, if active_src == 1 { "Calm Brown Noise  ●" } else { "Calm Brown Noise" });
+        set_menu_bmp(sub_src, 1, make_menu_icon(12, if active_src == 1 { teal } else { warm }));
+        add_to(sub_src, CMD_SRC_PINK, if active_src == 2 { "Soft Pink Noise  ●" } else { "Soft Pink Noise" });
+        set_menu_bmp(sub_src, 2, make_menu_icon(12, if active_src == 2 { teal } else { rose }));
+        sep(sub_src); // Pos 3
+        add_to(sub_src, CMD_OPEN_MARKET, "Central Marketplace (/market · Live Embeds && Ratings)");
+        set_menu_bmp(sub_src, 4, make_menu_icon(8, teal));
         add_to(sub_src, CMD_OPEN_AUDIO_CACHE, "Open Music Cache Folder (Add Custom .wav)");
-        add_to(sub_src, CMD_OPEN_MOODFORM, "Open @MOODFORMsound on YouTube (Full Sessions)");
+        set_menu_bmp(sub_src, 5, make_menu_icon(11, silver));
+        add_to(sub_src, CMD_OPEN_MOODFORM, "MOODFORM Official YouTube (@MOODFORMsound)");
+        set_menu_bmp(sub_src, 6, make_menu_icon(9, warm));
         add_sub(sub_focus, sub_src, "Sound Source && Library");
+        set_menu_bmp(sub_focus, 5, make_menu_icon(11, silver));
 
         add_sub(hmenu, sub_focus, "Focus && Soundscape");
-        set_pos_icon(3, 2, silver);
+        set_menu_bmp(hmenu, 3, make_menu_icon(2, if bio_on || focus_on { teal } else { silver }));
         sep(hmenu); // Pos 4
 
-        // Pos 5: Appearance submenu (4 themes)
+        // Pos 5: Appearance submenu (4 Dual-Tone Swatch Chips + Active Ring!)
         let sub_theme = CreatePopupMenu();
-        add_to(sub_theme, CMD_THEME_NILE, "Nile Dusk (Default Dark)");
-        add_to(sub_theme, CMD_THEME_SIWA, "Siwa Linen (Daytime Light)");
-        add_to(sub_theme, CMD_THEME_WASHI, "Washi Dark (Japanese)");
-        add_to(sub_theme, CMD_THEME_CAIRO, "Cairo Sand (Warm)");
+        let themes = [
+            (CMD_THEME_NILE, "nile-dusk", "Nile Dusk (Default Dark)", (15, 23, 42), (45, 212, 191)),
+            (CMD_THEME_SIWA, "siwa-linen", "Siwa Linen (Daytime Light)", (245, 240, 230), (15, 118, 110)),
+            (CMD_THEME_WASHI, "washi-dark", "Washi Dark (Japanese)", (28, 25, 23), (217, 119, 6)),
+            (CMD_THEME_CAIRO, "cairo-sand", "Cairo Sand (Warm)", (41, 33, 27), (226, 184, 135)),
+        ];
+        for (idx, (id, tid, lbl, c1, c2)) in themes.iter().enumerate() {
+            let is_act = active_theme == *tid;
+            let text = if is_act { format!("{lbl}  ●") } else { (*lbl).to_string() };
+            add_to(sub_theme, *id, &text);
+            set_menu_bmp(sub_theme, idx as u32, make_theme_swatch(*c1, *c2, is_act));
+        }
         add_sub(hmenu, sub_theme, "Appearance");
-        set_pos_icon(5, 3, silver);
+        set_menu_bmp(hmenu, 5, make_menu_icon(3, silver));
 
-        // Pos 6: Language submenu
+        // Pos 6: Language submenu (Active indicator dots)
         let sub_lang = CreatePopupMenu();
-        add_to(sub_lang, CMD_PERSONA_EG, "Arabic / Egyptian");
-        add_to(sub_lang, CMD_PERSONA_KYOTO, "English — Kyoto Calm");
-        add_to(sub_lang, CMD_PERSONA_DATA, "Numbers Only — Pure Data");
+        let langs = [
+            (CMD_PERSONA_EG, "egyptian-zen", "Arabic / Egyptian"),
+            (CMD_PERSONA_KYOTO, "kyoto-calm", "English — Kyoto Calm"),
+            (CMD_PERSONA_DATA, "pure-data", "Numbers Only — Pure Data"),
+        ];
+        for (idx, (id, pid, lbl)) in langs.iter().enumerate() {
+            let is_act = active_persona == *pid;
+            let text = if is_act { format!("{lbl}  ●") } else { (*lbl).to_string() };
+            add_to(sub_lang, *id, &text);
+            set_menu_bmp(sub_lang, idx as u32, make_menu_icon(if is_act { 12 } else { 4 }, if is_act { teal } else { silver }));
+        }
         add_sub(hmenu, sub_lang, "Language");
-        set_pos_icon(6, 4, silver);
+        set_menu_bmp(hmenu, 6, make_menu_icon(4, silver));
 
-        // Pos 7: Wanis & Cloud submenu
+        // Pos 7: Wanis & Cloud submenu (Custom icons per action)
         let sub_cloud = CreatePopupMenu();
         add_to(sub_cloud, CMD_WANIS_CARD, "Copy Wanis Care Card for WhatsApp");
+        set_menu_bmp(sub_cloud, 0, make_menu_icon(15, teal));
         add_to(sub_cloud, CMD_NET_RESCUE, "Network Rescue — Wi-Fi / Router / DNS");
-        sep(sub_cloud);
+        set_menu_bmp(sub_cloud, 1, make_menu_icon(13, warm));
+        sep(sub_cloud); // Pos 2
         add_to(sub_cloud, CMD_CLOUD_APP, "Mobile Cloud Hub (/app)");
+        set_menu_bmp(sub_cloud, 3, make_menu_icon(0, teal));
         add_to(sub_cloud, CMD_MCP_SETUP, "Connect AI / MCP (Claude, ChatGPT)");
+        set_menu_bmp(sub_cloud, 4, make_menu_icon(8, teal));
         add_sub(hmenu, sub_cloud, "Wanis && Cloud");
-        set_pos_icon(7, 5, teal);
+        set_menu_bmp(hmenu, 7, make_menu_icon(5, teal));
         sep(hmenu); // Pos 8
 
         // Pos 9: Studio, Guide & Help submenu + Pos 10: Exit
         let sub_help = CreatePopupMenu();
         add_to(sub_help, CMD_STUDIO, "Open Theme && Charm Studio");
+        set_menu_bmp(sub_help, 0, make_menu_icon(3, warm));
         add_to(sub_help, CMD_GUIDE, "Show Quick Guide Inside Card");
-        add_to(sub_help, CMD_CHECK_UPDATE, "Check for Updates (v1.4.0 · 1-Click SHA256)");
+        set_menu_bmp(sub_help, 1, make_menu_icon(6, silver));
+        add_to(sub_help, CMD_CHECK_UPDATE, "Check for Updates (v1.5.0 · 1-Click SHA256)");
+        set_menu_bmp(sub_help, 2, make_menu_icon(14, teal));
         add_to(sub_help, CMD_HELP, "Help, Shortcuts && Support");
+        set_menu_bmp(sub_help, 3, make_menu_icon(15, silver));
         add_sub(hmenu, sub_help, "Studio, Guide && Help");
-        set_pos_icon(9, 6, silver);
+        set_menu_bmp(hmenu, 9, make_menu_icon(6, silver));
         add_to(hmenu, CMD_EXIT, "Exit Maqam Pulse");
-        set_pos_icon(10, 7, coral);
+        set_menu_bmp(hmenu, 10, make_menu_icon(7, coral));
 
         let mut pt: POINT = mem::zeroed();
         let _ = GetCursorPos(&mut pt);
@@ -2115,6 +2328,10 @@ Start-Process -FilePath $dst
         }
         if cmd == CMD_OPEN_MOODFORM {
             open_url_native(hwnd, "https://www.youtube.com/@MOODFORMsound");
+            return;
+        }
+        if cmd == CMD_OPEN_MARKET {
+            open_url_native(hwnd, "https://maqam-pulse-relay.safy-eg.workers.dev/market");
             return;
         }
 

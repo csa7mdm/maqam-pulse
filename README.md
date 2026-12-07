@@ -164,7 +164,10 @@ cargo test --workspace
 cargo build --release
 ```
 
-Want to contribute a **Theme**, **Persona**, or **Soundscape**? Drop a 15-line `.toml` in [`packs/`](packs/) and open a PR — every contributor gets permanent attribution in the repo, Studio gallery, and Maqam Showcase! See [CONTRIBUTING.md](CONTRIBUTING.md), [ARCHITECTURE.md](ARCHITECTURE.md), and [SECURITY.md](SECURITY.md).
+Want to contribute a **Theme**, **Persona**, or **Soundscape**? Drop a 15-line `.toml` in [`packs/`](packs/) or publish directly on the live [**Central Zen Marketplace (`/market`)**](https://maqam-pulse-relay.safy-eg.workers.dev/market) (YouTube, Spotify & Anghami official embeds + community D1 ratings + Web Audio ambient mixer). See [CONTRIBUTING.md](CONTRIBUTING.md), [ARCHITECTURE.md](ARCHITECTURE.md), [ROADMAP_LIVING_COMPANION.md](ROADMAP_LIVING_COMPANION.md), and [SECURITY.md](SECURITY.md).
+
+### 🎵 Founding Audio Contributors
+- **MOODFORM ([`@MOODFORMsound`](https://www.youtube.com/@MOODFORMsound))** — Founding Focus Audio Contributor (*Deep Focus Pomodoro Vol. 01*, neuro-safe `-16 LUFS` studio flow stems & live YouTube sanctuary sessions).
 
 ---
 

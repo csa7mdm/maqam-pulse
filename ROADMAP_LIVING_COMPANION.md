@@ -55,3 +55,26 @@ flowchart LR
 - **Family Care Circle (Trusted Revocable Roles):** Let a son/daughter see *"كمبيوتر ماما محتاج تنظيف بسيط أو الراوتر فاصل"* with explicit **Read-Only vs Guarded-Fix** permissions, revocable anytime by PIN.
 - **Proactive Micro-Delegation (Opt-In Autopilot):** Learns recurring friction (*"كل خميس المساحة بتقرب تتملي"*) and asks calmly: *"تحب أفضي الملفات المؤقتة تلقائياً كل جمعة الصبح؟"*
 - **Cross-OS Native Companions:** Lightweight macOS Menu Bar + Linux Tray apps synced to the exact same `/app` & `/mcp` cloud hub.
+
+---
+
+### Phase E — `v1.5.0` Live Now & Enterprise-Grade Proper Implementation (`v1.6` → `Enterprise`)
+
+#### Shipped in `v1.5.0` (Zen Focus Sanctuary & Submenu Visual Craft)
+- **Central Marketplace (`/market` on Cloudflare Edge + D1, `$0/mo`):** 4 cognitive intent pills (*Deep Focus / Creative Flow / Calm Reset / Night Drift*), official **YouTube (`@MOODFORMsound`)**, **Spotify Official Embed**, and **Anghami Official Embed** (100% policy-safe organic reach, zero API quota walls), live **Web Audio Ambient Layer Mixer** (*Soft Rain / Warm Brown / Distant Cafe*), and D1 star ratings + community submissions.
+- **Win11 Submenu Visual Craft (`+2.4 KB`, `0 MB RAM`, `0` Crates):** All 7 right-click submenus upgraded with procedural `16×16` premultiplied ARGB DIB icons: Dual-Tone Theme Swatch Chips, 5 Ascending Volume Micro-Bars, Sound Source/Cloud/Help glyphs, and live active-state glowing indicators.
+- **Founding Audio Contributor:** `MOODFORM (@MOODFORMsound)` credited in `/market` and `README.md`.
+
+#### `v1.6.0` (Wave 2 — Native OS Media Bridge)
+- **Pure-Rust Windows GSMTC (Global System Media Transport Controls):** Control and display Now Playing for Spotify Desktop, Anghami, and Chrome YouTube directly inside the desktop widget with `0` API keys, `0` OAuth walls, and `0 MB` Electron bloat.
+
+#### Enterprise Edition — Proper Production Architecture (`v3.5 / B2B`)
+- **Enterprise Identity, Governance & Compliance:**
+  - **SSO & RBAC:** SAML 2.0 / OIDC (Entra ID / Okta / Google Workspace) with org-scoped device fleets, audit logs, and PIN/Hardware-Key approval for remote remediation.
+  - **Curated Corporate Marketplace & Air-Gapped Packs:** IT admins can allow-list approved focus audio domains or distribute **SHA-256 / Ed25519 cryptographically signed offline audio & theme packs** (zero internet egress required).
+  - **Zero-PII Compliance:** Strict opt-in telemetry, SOC 2 Type II / ISO 27001 readiness, and **Egypt PDPL (Law 151/2020)** compliant local-first execution.
+- **Enterprise Fleet Deployment (Windows IT):**
+  - Code-signed **MSI / Winget / Microsoft Intune** silent installer, **Group Policy (GPO)** JSON templates for quiet hours, default theme, and read-only lock mode.
+- **Scale-Tier Media & Edge Infrastructure:**
+  - **Cloudflare Workers Paid + D1 Multi-Region Read Replicas** (`50M+` writes/month, `<20ms` p95 global reads) when crossing `5,000+` DAU.
+  - **Official Partner APIs at Scale:** Upgrade from Embeds to **Spotify Extended Quota Mode** (once `250k+ MAU` / commercial agreement qualifies) and **Anghami + OSN+ Official OAuth 2.0 PKCE Catalog SDK** for full library sync, alongside offline `FlowSequencer` fallback.
