@@ -4,9 +4,7 @@ on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: write
-
+permissions: read-all
 jobs:
   build:
     strategy:
@@ -22,6 +20,10 @@ jobs:
             target: linux-x64
             ext: ""
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
