@@ -759,6 +759,42 @@ mod win32_overlay {
         record_ui_interaction(&format!("ui_studio:{section}"));
     }
 
+    fn local_pair_code_and_label() -> (String, String) {
+        let label = std::env::var("COMPUTERNAME")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "My-PC".to_string());
+        let dir = std::env::var("LOCALAPPDATA")
+            .map(|p| std::path::PathBuf::from(p).join("ZenPulse"))
+            .unwrap_or_else(|_| std::env::temp_dir());
+        let path = dir.join("pair_code.txt");
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            let trimmed = raw.trim().to_string();
+            if !trimmed.is_empty() {
+                return (trimmed, label);
+            }
+        }
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(1);
+        let code = format!("mq_{:x}", nanos & 0xFFFF_FFFF_FFFF_FFFF);
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(&path, &code);
+        (code, label)
+    }
+
+    fn cloud_sign_in_url() -> String {
+        let (code, label) = local_pair_code_and_label();
+        let safe_label: String = label
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+            .collect();
+        format!(
+            "https://maqam-pulse-relay.safy-eg.workers.dev/app?pair={code}&label={safe_label}"
+        )
+    }
+
     fn open_url_native(hwnd: HWND, url: &str) {
         let op = to_wide("open");
         let target = to_wide(url);
@@ -1839,7 +1875,8 @@ mod win32_overlay {
             return;
         }
         if cmd == CMD_CLOUD_APP {
-            open_url_native(hwnd, "https://maqam-pulse-relay.safy-eg.workers.dev/app");
+            let url = cloud_sign_in_url();
+            open_url_native(hwnd, &url);
             return;
         }
         if cmd == CMD_HELP {
@@ -2037,7 +2074,8 @@ mod win32_overlay {
                     }
                 });
                 if open_cloud_app {
-                    open_url_native(hwnd, "https://maqam-pulse-relay.safy-eg.workers.dev/app");
+                    let url = cloud_sign_in_url();
+                    open_url_native(hwnd, &url);
                 }
                 if changed {
                     let _ = InvalidateRect(hwnd, ptr::null(), 0);
