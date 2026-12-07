@@ -1605,8 +1605,23 @@ try {
     unsafe fn apply_window_geometry(hwnd: HWND, s: &mut OverlayState) {
         let (w, h) = current_window_dims(s);
         let screen_w = GetSystemMetrics(SM_CXSCREEN);
+        let mut cur = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        if GetWindowRect(hwnd, &mut cur) != 0 {
+            let old_w = cur.right - cur.left;
+            if old_w > 0 && old_w != w {
+                // Edge-anchored morph: stay glued to the nearest screen edge (right half -> pin right edge; left half -> pin left edge)
+                let center_x = (cur.left + cur.right) / 2;
+                if center_x >= screen_w / 2 {
+                    s.pos_x = cur.right - w;
+                } else {
+                    s.pos_x = cur.left;
+                }
+            }
+        }
         let x = s.pos_x.min(screen_w - w - 8).max(8);
         let y = s.pos_y.max(8);
+        s.pos_x = x;
+        s.pos_y = y;
         let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         apply_dwm_luxury_surface(hwnd, &s.theme);
     }
