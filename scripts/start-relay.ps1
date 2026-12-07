@@ -74,11 +74,20 @@ function Push-Snapshot {
     $netRaw  = & $mcpExe --net-doctor | Out-String
     $btRaw   = & $mcpExe --bluetooth | Out-String
     $wanis   = (& $mcpExe --wanis | Out-String).Trim()
+    $top10   = @(Get-Process -ErrorAction SilentlyContinue | Sort-Object WorkingSet64 -Descending | Select-Object -First 10 | ForEach-Object {
+        [ordered]@{
+            pid    = $_.Id
+            name   = $_.ProcessName + ".exe"
+            rss_mb = [math]::Round($_.WorkingSet64 / 1MB, 1)
+            cpu_s  = if ($null -ne $_.CPU) { [math]::Round($_.CPU, 1) } else { 0 }
+        }
+    })
     $payload = [ordered]@{
         device_label    = $DeviceLabel
         pushed_at_label = (Get-Date -Format "HH:mm:ss")
         last_cmd_result = $CmdNote
         diag            = ($diagRaw | ConvertFrom-Json)
+        top10           = $top10
         net             = ($netRaw  | ConvertFrom-Json)
         bt              = ($btRaw   | ConvertFrom-Json)
         wanis           = $wanis
