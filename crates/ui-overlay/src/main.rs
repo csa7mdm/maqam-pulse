@@ -249,6 +249,7 @@ mod win32_overlay {
     const WM_LBUTTONDOWN: u32 = 0x0201;
     const WM_LBUTTONUP: u32 = 0x0202;
     const WM_RBUTTONUP: u32 = 0x0205;
+    const WM_MOUSEWHEEL: u32 = 0x020A;
     const WM_MOUSELEAVE: u32 = 0x02A3;
     const WM_HOTKEY: u32 = 0x0312;
     const WM_TRAYICON: u32 = 0x8001; // WM_APP + 1
@@ -294,6 +295,15 @@ mod win32_overlay {
     const CMD_AUDIO: i32 = 103;
     const CMD_BIO_MUSIC: i32 = 104;
     const CMD_OPEN_AUDIO_CACHE: i32 = 105;
+    const CMD_OPEN_MOODFORM: i32 = 106;
+    const CMD_SRC_SEQ: i32 = 110;
+    const CMD_SRC_BROWN: i32 = 111;
+    const CMD_SRC_PINK: i32 = 112;
+    const CMD_VOL_20: i32 = 120;
+    const CMD_VOL_40: i32 = 121;
+    const CMD_VOL_60: i32 = 122;
+    const CMD_VOL_80: i32 = 123;
+    const CMD_VOL_100: i32 = 124;
     const CMD_CHECK_UPDATE: i32 = 408;
     const CMD_THEME_NILE: i32 = 201;
     const CMD_THEME_SIWA: i32 = 202;
@@ -845,23 +855,26 @@ Start-Process -FilePath $dst
         }
     }
 
-    fn find_cached_flow_wav() -> Option<std::path::PathBuf> {
-        let dir = std::env::var("LOCALAPPDATA")
-            .map(|p| std::path::PathBuf::from(p).join("ZenPulse").join("audio_cache"))
-            .ok()?;
-        let primary = dir.join("flow-state.wav");
-        if primary.is_file() {
-            return Some(primary);
-        }
+    fn list_cached_flow_wavs() -> Vec<std::path::PathBuf> {
+        let mut out = Vec::new();
+        let Ok(local) = std::env::var("LOCALAPPDATA") else {
+            return out;
+        };
+        let dir = std::path::PathBuf::from(local).join("ZenPulse").join("audio_cache");
         if let Ok(entries) = std::fs::read_dir(&dir) {
             for e in entries.flatten() {
                 let p = e.path();
-                if p.extension().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("wav")).unwrap_or(false) {
-                    return Some(p);
+                if p.extension()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.eq_ignore_ascii_case("wav"))
+                    .unwrap_or(false)
+                {
+                    out.push(p);
                 }
             }
         }
-        None
+        out.sort();
+        out
     }
 
     fn open_audio_cache_dir(hwnd: HWND) {
@@ -1013,25 +1026,48 @@ Start-Process -FilePath $dst
             }
         }
 
+        fn start_flow_sequencer(&mut self) {
+            let wavs = list_cached_flow_wavs();
+            let vol = self.player.volume().clamp(0.10, 1.0);
+            if !wavs.is_empty() {
+                self.soundscape = SoundscapePreset::FlowSequencer(wavs);
+                self.audio_enabled = true;
+                self.player.start(self.soundscape.clone(), vol);
+            } else {
+                self.soundscape = SoundscapePreset::BrownNoise;
+                self.audio_enabled = true;
+                self.player.start(self.soundscape.clone(), vol.min(0.25));
+            }
+        }
+
+        fn set_source(&mut self, preset: SoundscapePreset) {
+            record_ui_interaction("ui_sound_source");
+            let vol = self.player.volume().clamp(0.10, 1.0);
+            let applied_vol = match preset {
+                SoundscapePreset::FlowSequencer(_) | SoundscapePreset::WavFile(_) => vol,
+                _ => (vol * 0.35).clamp(0.05, 0.35),
+            };
+            self.soundscape = preset;
+            self.audio_enabled = true;
+            self.player.start(self.soundscape.clone(), applied_vol);
+        }
+
+        fn adjust_volume(&mut self, delta: f32) {
+            let cur = self.player.volume();
+            let next = (cur + delta).clamp(0.05, 1.0);
+            self.player.set_volume(next);
+        }
+
         fn toggle_audio(&mut self) {
             record_ui_interaction("ui_sound");
             if !self.audio_enabled {
-                // First tap plays real zero-seam studio Flow State WAV from audio_cache (if present), else Calm Brown
-                if let Some(wav) = find_cached_flow_wav() {
-                    self.soundscape = SoundscapePreset::WavFile(wav);
-                    self.audio_enabled = true;
-                    self.player.start(self.soundscape.clone(), 0.55);
-                } else {
-                    self.soundscape = SoundscapePreset::BrownNoise;
-                    self.audio_enabled = true;
-                    self.player.start(self.soundscape.clone(), 0.14);
-                }
-            } else if matches!(self.soundscape, SoundscapePreset::WavFile(_)) {
-                // Second tap switches to Calm Brown Noise
-                self.soundscape = SoundscapePreset::BrownNoise;
-                self.player.start(self.soundscape.clone(), 0.14);
+                self.start_flow_sequencer();
+            } else if matches!(
+                self.soundscape,
+                SoundscapePreset::FlowSequencer(_) | SoundscapePreset::WavFile(_)
+            ) {
+                self.set_source(SoundscapePreset::BrownNoise);
             } else {
-                // Third tap mutes cleanly
                 self.audio_enabled = false;
                 self.player.stop();
             }
@@ -1039,18 +1075,16 @@ Start-Process -FilePath $dst
 
         fn toggle_bio_music(&mut self) {
             record_ui_interaction("ui_bio_music");
-            if self.audio_enabled && matches!(self.soundscape, SoundscapePreset::WavFile(_)) {
+            if self.audio_enabled
+                && matches!(
+                    self.soundscape,
+                    SoundscapePreset::FlowSequencer(_) | SoundscapePreset::WavFile(_)
+                )
+            {
                 self.audio_enabled = false;
                 self.player.stop();
-            } else if let Some(wav) = find_cached_flow_wav() {
-                self.soundscape = SoundscapePreset::WavFile(wav);
-                self.audio_enabled = true;
-                self.player.start(self.soundscape.clone(), 0.55);
             } else {
-                self.soundscape = SoundscapePreset::BioPerformanceMaqam;
-                self.audio_enabled = true;
-                self.player.set_system_load(self.normalized_load());
-                self.player.start(SoundscapePreset::BioPerformanceMaqam, 0.18);
+                self.start_flow_sequencer();
             }
         }
 
@@ -1602,13 +1636,21 @@ Start-Process -FilePath $dst
                 let _ = SetTextColor(hdc, fg);
                 let _ = DrawTextW(hdc, dw.as_ptr(), -1, &mut dev_rc, DT_SINGLELINE | DT_LEFT);
 
-                let pomo_txt = if s.audio_enabled && matches!(s.soundscape, SoundscapePreset::WavFile(_)) {
-                    format!("Flow Music: Zero-Seam Studio Loop  ·  Focus: {}", s.pomodoro.remaining_mm_ss())
-                } else if s.audio_enabled && s.soundscape == SoundscapePreset::BioPerformanceMaqam {
-                    let load = s.normalized_load();
-                    let bpm = bio_music_bpm(load);
-                    let mood = if bpm <= 72 { "Calm Flow" } else if bpm <= 79 { "Active Groove" } else { "Warming Up" };
-                    format!("Bio-Music: {} BPM ({})  ·  Focus: {}", bpm, mood, s.pomodoro.remaining_mm_ss())
+                let pomo_txt = if s.audio_enabled {
+                    let vol_pct = (s.player.volume() * 100.0).round() as u32;
+                    match &s.soundscape {
+                        SoundscapePreset::FlowSequencer(v) => {
+                            format!("Flow Sequencer ({} stems) · Vol {}% (Scroll to adjust)", v.len(), vol_pct)
+                        }
+                        SoundscapePreset::WavFile(_) => {
+                            format!("Flow Music: Zero-Seam Loop · Vol {}% (Scroll)", vol_pct)
+                        }
+                        SoundscapePreset::BioPerformanceMaqam => {
+                            let bpm = bio_music_bpm(s.normalized_load());
+                            format!("Bio-Music: {} BPM · Vol {}% (Scroll)", bpm, vol_pct)
+                        }
+                        _ => format!("Calm Noise ON · Vol {}% (Scroll to adjust)", vol_pct),
+                    }
                 } else {
                     format!(
                         "Focus: {} ({})  ·  MCP: Ready (R-click to Connect AI)",
@@ -1651,7 +1693,10 @@ Start-Process -FilePath $dst
             let focus_lbl = if s.pomodoro.phase == PomodoroPhase::Focus { "Pause" } else { "Focus" };
             let audio_lbl = if !s.audio_enabled {
                 "Sound"
-            } else if matches!(s.soundscape, SoundscapePreset::WavFile(_)) {
+            } else if matches!(
+                s.soundscape,
+                SoundscapePreset::FlowSequencer(_) | SoundscapePreset::WavFile(_)
+            ) {
                 "Flow ON"
             } else if s.soundscape == SoundscapePreset::BioPerformanceMaqam {
                 "Pulse ON"
@@ -1909,7 +1954,7 @@ Start-Process -FilePath $dst
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
         };
 
-        let (pinned, focus_on, audio_on, bio_on) = STATE.with(|c| {
+        let (pinned, focus_on, _audio_on, bio_on) = STATE.with(|c| {
             c.borrow()
                 .as_ref()
                 .map(|s| {
@@ -1917,7 +1962,11 @@ Start-Process -FilePath $dst
                         s.pinned_expanded,
                         s.pomodoro.phase == PomodoroPhase::Focus,
                         s.audio_enabled,
-                        s.audio_enabled && s.soundscape == SoundscapePreset::BioPerformanceMaqam,
+                        s.audio_enabled
+                            && matches!(
+                                s.soundscape,
+                                SoundscapePreset::FlowSequencer(_) | SoundscapePreset::WavFile(_)
+                            ),
                     )
                 })
                 .unwrap_or((false, false, false, false))
@@ -1936,21 +1985,42 @@ Start-Process -FilePath $dst
         add_to(hmenu, CMD_PIN, if pinned { "Unpin (Auto-Collapse)" } else { "Pin Open (Expanded)" });
         set_pos_icon(2, 1, silver);
 
-        // Pos 3: Focus & Soundscape submenu
+        // Pos 3: Focus & Soundscape submenu (with Volume & explicit Sound Source picker!)
         let sub_focus = CreatePopupMenu();
         add_to(sub_focus, CMD_FOCUS, if focus_on { "Pause 25m Focus" } else { "Start 25m Pomodoro Focus" });
         add_to(
             sub_focus,
             CMD_BIO_MUSIC,
             if bio_on {
-                "Stop Bio-Performance Music (Maqam Pulse)"
+                "Stop Seamless Flow Music"
             } else {
-                "Play Bio-Performance Music (Maqam Pulse)"
+                "Play Seamless Flow Music (6h Crossfade)"
             },
         );
-        add_to(sub_focus, CMD_AUDIO, if audio_on { "Cycle / Mute Soundscape" } else { "Play Calm Brown Noise" });
         sep(sub_focus);
-        add_to(sub_focus, CMD_OPEN_AUDIO_CACHE, "Open Music Cache Folder (Custom .wav)");
+
+        let sub_vol = CreatePopupMenu();
+        add_to(sub_vol, CMD_VOL_20, "20% — Quiet Background");
+        add_to(sub_vol, CMD_VOL_40, "40% — Soft Focus");
+        add_to(sub_vol, CMD_VOL_60, "60% — Balanced (Default)");
+        add_to(sub_vol, CMD_VOL_80, "80% — Rich Immersion");
+        add_to(sub_vol, CMD_VOL_100, "100% — Full Studio");
+        add_sub(sub_focus, sub_vol, "Volume (or Scroll on Widget)");
+
+        let sub_src = CreatePopupMenu();
+        let cached_count = list_cached_flow_wavs().len();
+        add_to(
+            sub_src,
+            CMD_SRC_SEQ,
+            &format!("Seamless Flow Sequencer ({cached_count} cached stems)"),
+        );
+        add_to(sub_src, CMD_SRC_BROWN, "Calm Brown Noise");
+        add_to(sub_src, CMD_SRC_PINK, "Soft Pink Noise");
+        sep(sub_src);
+        add_to(sub_src, CMD_OPEN_AUDIO_CACHE, "Open Music Cache Folder (Add Custom .wav)");
+        add_to(sub_src, CMD_OPEN_MOODFORM, "Open @MOODFORMsound on YouTube (Full Sessions)");
+        add_sub(sub_focus, sub_src, "Sound Source && Library");
+
         add_sub(hmenu, sub_focus, "Focus && Soundscape");
         set_pos_icon(3, 2, silver);
         sep(hmenu); // Pos 4
@@ -2042,6 +2112,10 @@ Start-Process -FilePath $dst
             open_audio_cache_dir(hwnd);
             return;
         }
+        if cmd == CMD_OPEN_MOODFORM {
+            open_url_native(hwnd, "https://www.youtube.com/@MOODFORMsound");
+            return;
+        }
 
         let mut need_geom = false;
         let mut need_paint = false;
@@ -2065,6 +2139,38 @@ Start-Process -FilePath $dst
                     }
                     CMD_BIO_MUSIC => {
                         s.toggle_bio_music();
+                        need_paint = true;
+                    }
+                    CMD_SRC_SEQ => {
+                        s.start_flow_sequencer();
+                        need_paint = true;
+                    }
+                    CMD_SRC_BROWN => {
+                        s.set_source(SoundscapePreset::BrownNoise);
+                        need_paint = true;
+                    }
+                    CMD_SRC_PINK => {
+                        s.set_source(SoundscapePreset::PinkNoise);
+                        need_paint = true;
+                    }
+                    CMD_VOL_20 => {
+                        s.player.set_volume(0.20);
+                        need_paint = true;
+                    }
+                    CMD_VOL_40 => {
+                        s.player.set_volume(0.40);
+                        need_paint = true;
+                    }
+                    CMD_VOL_60 => {
+                        s.player.set_volume(0.60);
+                        need_paint = true;
+                    }
+                    CMD_VOL_80 => {
+                        s.player.set_volume(0.80);
+                        need_paint = true;
+                    }
+                    CMD_VOL_100 => {
+                        s.player.set_volume(1.00);
                         need_paint = true;
                     }
                     CMD_THEME_NILE => { s.set_theme("nile-dusk"); apply_dwm_luxury_surface(hwnd, &s.theme); need_paint = true; }
@@ -2241,6 +2347,23 @@ Start-Process -FilePath $dst
                     open_url_native(hwnd, &url);
                 }
                 if changed {
+                    let _ = InvalidateRect(hwnd, ptr::null(), 0);
+                }
+                0
+            }
+            WM_MOUSEWHEEL => {
+                let delta = ((w_param >> 16) as u16) as i16;
+                let step = if delta > 0 { 0.05 } else { -0.05 };
+                let mut repaint = false;
+                STATE.with(|cell| {
+                    if let Some(s) = cell.borrow_mut().as_mut() {
+                        if s.audio_enabled {
+                            s.adjust_volume(step);
+                            repaint = true;
+                        }
+                    }
+                });
+                if repaint {
                     let _ = InvalidateRect(hwnd, ptr::null(), 0);
                 }
                 0

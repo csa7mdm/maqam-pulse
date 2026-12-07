@@ -149,6 +149,8 @@ pub enum SoundscapePreset {
     /// "نبض المقام" — Catchy, nervous-system-calming Maqam harmonic synth whose BPM & pulse
     /// breathe smoothly with live PC CPU/RAM load (68 BPM Calm Flow -> 84 BPM Warming Up).
     BioPerformanceMaqam,
+    /// Multi-stem Equal-Power Cosine Crossfade Sequencer (5s cos^2+sin^2 transitions for 6h Flow State).
+    FlowSequencer(Vec<PathBuf>),
     WavFile(PathBuf),
 }
 
@@ -241,6 +243,8 @@ pub struct DspSynth {
     brown_r: f32,
     pink_b: [f32; 3],
     volume: f32,
+    volume_x1000: Arc<AtomicU32>,
+    smoothed_vol: f32,
     load_x1000: Arc<AtomicU32>,
     smoothed_load: f32,
     pad_p1: f32,
@@ -253,6 +257,10 @@ pub struct DspSynth {
     step_idx: usize,
     wav_pcm: Vec<i16>,
     wav_pos: usize,
+    seq_paths: Vec<PathBuf>,
+    seq_idx: usize,
+    seq_next_pcm: Vec<i16>,
+    seq_next_pos: usize,
 }
 
 fn load_wav_pcm_stereo_i16(path: &Path) -> Vec<i16> {
@@ -288,14 +296,35 @@ fn load_wav_pcm_stereo_i16(path: &Path) -> Vec<i16> {
 
 impl DspSynth {
     pub fn new(preset: SoundscapePreset, volume: f32) -> Self {
-        Self::with_load(preset, volume, Arc::new(AtomicU32::new(250)))
+        let vol_atom = Arc::new(AtomicU32::new((volume.clamp(0.0, 1.0) * 1000.0).round() as u32));
+        Self::with_controls(preset, volume, Arc::new(AtomicU32::new(250)), vol_atom)
     }
 
     pub fn with_load(preset: SoundscapePreset, volume: f32, load_x1000: Arc<AtomicU32>) -> Self {
-        let wav_pcm = match &preset {
-            SoundscapePreset::WavFile(p) => load_wav_pcm_stereo_i16(p),
-            _ => Vec::new(),
+        let vol_atom = Arc::new(AtomicU32::new((volume.clamp(0.0, 1.0) * 1000.0).round() as u32));
+        Self::with_controls(preset, volume, load_x1000, vol_atom)
+    }
+
+    pub fn with_controls(
+        preset: SoundscapePreset,
+        volume: f32,
+        load_x1000: Arc<AtomicU32>,
+        volume_x1000: Arc<AtomicU32>,
+    ) -> Self {
+        let (wav_pcm, seq_paths, seq_next_pcm) = match &preset {
+            SoundscapePreset::WavFile(p) => (load_wav_pcm_stereo_i16(p), Vec::new(), Vec::new()),
+            SoundscapePreset::FlowSequencer(paths) => {
+                let first = paths.first().map(|p| load_wav_pcm_stereo_i16(p)).unwrap_or_default();
+                let second = if paths.len() > 1 {
+                    load_wav_pcm_stereo_i16(&paths[1])
+                } else {
+                    Vec::new()
+                };
+                (first, paths.clone(), second)
+            }
+            _ => (Vec::new(), Vec::new(), Vec::new()),
         };
+        let v = volume.clamp(0.0, 1.0);
         Self {
             preset,
             sample_rate: 44_100.0,
@@ -305,7 +334,9 @@ impl DspSynth {
             brown_l: 0.0,
             brown_r: 0.0,
             pink_b: [0.0; 3],
-            volume: volume.clamp(0.0, 0.85),
+            volume: v,
+            volume_x1000,
+            smoothed_vol: v,
             load_x1000,
             smoothed_load: 0.25,
             pad_p1: 0.0,
@@ -318,6 +349,10 @@ impl DspSynth {
             step_idx: 0,
             wav_pcm,
             wav_pos: 0,
+            seq_paths,
+            seq_idx: 0,
+            seq_next_pcm,
+            seq_next_pos: 0,
         }
     }
 
@@ -404,6 +439,45 @@ impl DspSynth {
                     let pan_r = if self.step_idx.is_multiple_of(2) { 0.92 } else { 1.08 };
                     (pad_l + pluck * pan_l + sub + bed, pad_r + pluck * pan_r + sub + bed)
                 }
+                SoundscapePreset::FlowSequencer(_) => {
+                    if self.wav_pcm.len() >= 2 {
+                        // 5-second Equal-Power Cosine Crossfade (44100 * 5 * 2 = 441_000 stereo samples)
+                        let xf_samples = (44_100 * 5 * 2).min(self.wav_pcm.len() / 3) & !1;
+                        let mut l = self.wav_pcm[self.wav_pos] as f32 / 32767.0;
+                        let mut r = self.wav_pcm[self.wav_pos + 1] as f32 / 32767.0;
+
+                        if self.seq_next_pcm.len() >= 2 && xf_samples >= 2 {
+                            let rem = self.wav_pcm.len().saturating_sub(self.wav_pos);
+                            if rem <= xf_samples {
+                                let t = 1.0 - (rem as f32 / xf_samples as f32);
+                                let g_cur = (t * std::f32::consts::FRAC_PI_2).cos();
+                                let g_nxt = (t * std::f32::consts::FRAC_PI_2).sin();
+                                let nl = self.seq_next_pcm[self.seq_next_pos] as f32 / 32767.0;
+                                let nr = self.seq_next_pcm[self.seq_next_pos + 1] as f32 / 32767.0;
+                                l = l * g_cur + nl * g_nxt;
+                                r = r * g_cur + nr * g_nxt;
+                                self.seq_next_pos = (self.seq_next_pos + 2) % self.seq_next_pcm.len();
+                            }
+                        }
+
+                        self.wav_pos += 2;
+                        if self.wav_pos + 1 >= self.wav_pcm.len() {
+                            if self.seq_paths.len() > 1 && self.seq_next_pcm.len() >= 2 {
+                                self.wav_pcm = std::mem::take(&mut self.seq_next_pcm);
+                                self.wav_pos = self.seq_next_pos;
+                                self.seq_next_pos = 0;
+                                self.seq_idx = (self.seq_idx + 1) % self.seq_paths.len();
+                                let next_i = (self.seq_idx + 1) % self.seq_paths.len();
+                                self.seq_next_pcm = load_wav_pcm_stereo_i16(&self.seq_paths[next_i]);
+                            } else {
+                                self.wav_pos = 0;
+                            }
+                        }
+                        (l, r)
+                    } else {
+                        (0.0, 0.0)
+                    }
+                }
                 SoundscapePreset::WavFile(_) => {
                     if self.wav_pcm.len() >= 2 {
                         let l = self.wav_pcm[self.wav_pos] as f32 / 32767.0;
@@ -418,8 +492,11 @@ impl DspSynth {
                     }
                 }
             };
-            let sl = (l * self.volume).clamp(-1.0, 1.0);
-            let sr = (r * self.volume).clamp(-1.0, 1.0);
+            let target_vol = (self.volume_x1000.load(Ordering::Relaxed) as f32 / 1000.0).clamp(0.0, 1.0);
+            self.smoothed_vol += (target_vol - self.smoothed_vol) * 0.002;
+            let _ = self.volume;
+            let sl = (l * self.smoothed_vol).clamp(-1.0, 1.0);
+            let sr = (r * self.smoothed_vol).clamp(-1.0, 1.0);
             frame[0] = (sl * 32767.0) as i16;
             frame[1] = (sr * 32767.0) as i16;
         }
@@ -430,6 +507,7 @@ impl DspSynth {
 pub struct SoundscapePlayer {
     stop_flag: Option<Arc<AtomicBool>>,
     load_x1000: Arc<AtomicU32>,
+    volume_x1000: Arc<AtomicU32>,
     handle: Option<JoinHandle<()>>,
 }
 
@@ -438,6 +516,7 @@ impl SoundscapePlayer {
         Self {
             stop_flag: None,
             load_x1000: Arc::new(AtomicU32::new(250)),
+            volume_x1000: Arc::new(AtomicU32::new(600)),
             handle: None,
         }
     }
@@ -452,18 +531,30 @@ impl SoundscapePlayer {
         self.load_x1000.store(scaled, Ordering::Relaxed);
     }
 
+    /// Updates live playback volume (0.0..=1.0) lock-free without restarting audio.
+    pub fn set_volume(&self, vol_0_to_1: f32) {
+        let scaled = (vol_0_to_1.clamp(0.0, 1.0) * 1000.0).round() as u32;
+        self.volume_x1000.store(scaled, Ordering::Relaxed);
+    }
+
+    pub fn volume(&self) -> f32 {
+        self.volume_x1000.load(Ordering::Relaxed) as f32 / 1000.0
+    }
+
     pub fn start(&mut self, preset: SoundscapePreset, volume: f32) {
         self.stop();
+        self.set_volume(volume);
         let stop = Arc::new(AtomicBool::new(false));
         let stop_clone = Arc::clone(&stop);
         let load_clone = Arc::clone(&self.load_x1000);
+        let vol_clone = Arc::clone(&self.volume_x1000);
         let handle = thread::spawn(move || {
             #[cfg(windows)]
-            winmm_out::play_loop(preset, volume, stop_clone, load_clone);
+            winmm_out::play_loop(preset, volume, stop_clone, load_clone, vol_clone);
 
             #[cfg(not(windows))]
             {
-                let _ = (preset, volume, load_clone);
+                let _ = (preset, volume, load_clone, vol_clone);
                 while !stop_clone.load(Ordering::Relaxed) {
                     thread::sleep(Duration::from_millis(100));
                 }
@@ -556,8 +647,9 @@ mod winmm_out {
         volume: f32,
         stop: Arc<AtomicBool>,
         load_x1000: Arc<AtomicU32>,
+        volume_x1000: Arc<AtomicU32>,
     ) {
-        let mut synth = DspSynth::with_load(preset, volume, load_x1000);
+        let mut synth = DspSynth::with_controls(preset, volume, load_x1000, volume_x1000);
         let fmt = WAVEFORMATEX {
             w_format_tag: WAVE_FORMAT_PCM,
             n_channels: 2,
