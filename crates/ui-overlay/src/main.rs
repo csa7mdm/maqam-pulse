@@ -282,6 +282,7 @@ mod win32_overlay {
     const TIMER_EXIT: usize = 2;
 
     const MF_STRING: u32 = 0x0000_0000;
+    const MF_POPUP: u32 = 0x0000_0010;
     const MF_SEPARATOR: u32 = 0x0000_0800;
     const TPM_RETURNCMD: u32 = 0x0100;
     const TPM_NONOTIFY: u32 = 0x0080;
@@ -423,6 +424,8 @@ mod win32_overlay {
     #[link(name = "kernel32")]
     extern "system" {
         fn GetModuleHandleW(lp_module_name: *const u16) -> HINSTANCE;
+        fn LoadLibraryW(lp_lib_file_name: *const u16) -> HINSTANCE;
+        fn GetProcAddress(h_module: HINSTANCE, lp_proc_name: *const u8) -> *const c_void;
     }
 
     #[link(name = "user32")]
@@ -1457,17 +1460,46 @@ mod win32_overlay {
         let _ = EndPaint(hwnd, &ps);
     }
 
+    /// Enables Windows 11 Native Dark Rounded Context Menus via uxtheme.dll ordinals 135 & 136.
+    /// Gracefully no-ops on older Windows builds; zero external dependencies.
+    unsafe fn enable_win11_dark_menus() {
+        static INIT: std::sync::Once = std::sync::Once::new();
+        INIT.call_once(|| {
+            let dll = to_wide("uxtheme.dll");
+            let h = LoadLibraryW(dll.as_ptr());
+            if h.is_null() {
+                return;
+            }
+            let p_mode = GetProcAddress(h, std::ptr::without_provenance::<u8>(135));
+            if !p_mode.is_null() {
+                let set_preferred_app_mode: extern "system" fn(i32) -> i32 =
+                    mem::transmute(p_mode);
+                let _ = set_preferred_app_mode(2); // ForceDark to match Dark Acrylic widget
+            }
+            let p_flush = GetProcAddress(h, std::ptr::without_provenance::<u8>(136));
+            if !p_flush.is_null() {
+                let flush_menu_themes: extern "system" fn() = mem::transmute(p_flush);
+                flush_menu_themes();
+            }
+        });
+    }
+
     unsafe fn show_context_menu(hwnd: HWND) {
+        enable_win11_dark_menus();
         let hmenu = CreatePopupMenu();
         if hmenu.is_null() {
             return;
         }
-        let add = |id: i32, text: &str| {
+        let add_to = |menu: HMENU, id: i32, text: &str| {
             let w = to_wide(text);
-            let _ = AppendMenuW(hmenu, MF_STRING, id as usize, w.as_ptr());
+            let _ = AppendMenuW(menu, MF_STRING, id as usize, w.as_ptr());
         };
-        let sep = || {
-            let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, ptr::null());
+        let add_sub = |parent: HMENU, sub: HMENU, text: &str| {
+            let w = to_wide(text);
+            let _ = AppendMenuW(parent, MF_POPUP, sub as usize, w.as_ptr());
+        };
+        let sep = |menu: HMENU| {
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
         };
 
         let (pinned, focus_on, audio_on) = STATE.with(|c| {
@@ -1477,28 +1509,48 @@ mod win32_overlay {
                 .unwrap_or((false, false, false))
         });
 
-        add(CMD_PIN, if pinned { "Unpin (Auto-Collapse on Leave)" } else { "Pin Open (Always Expanded)" });
-        add(CMD_FOCUS, if focus_on { "Pause Pomodoro Focus" } else { "Start 25m Pomodoro Focus" });
-        add(CMD_AUDIO, if audio_on { "Mute Soundscape" } else { "Play Soundscape (Brown/Binaural)" });
-        sep();
-        add(CMD_THEME_NILE, "Theme: Nile Dusk (Default Dark)");
-        add(CMD_THEME_SIWA, "Theme: Siwa Linen (Daytime Light)");
-        add(CMD_THEME_WASHI, "Theme: Washi Dark (Japanese)");
-        add(CMD_THEME_CAIRO, "Theme: Cairo Sand (Warm)");
-        sep();
-        add(CMD_PERSONA_EG, "Language: Arabic / Egyptian (عربي مصري)");
-        add(CMD_PERSONA_KYOTO, "Language: English (Kyoto Calm)");
-        add(CMD_PERSONA_DATA, "Language: Numbers Only (Pure Data)");
-        sep();
-        add(CMD_STUDIO, "Open Theme & Charm Studio");
-        add(CMD_WANIS_CARD, "Wanis Companion: Copy Care Card for WhatsApp (ونيس)");
-        add(CMD_NET_RESCUE, "Wanis Network Rescue: Check Wi-Fi / Router / DNS (تشخيص النت)");
-        add(CMD_CLOUD_APP, "Mobile Cloud & Optional Account Login (/app)");
-        add(CMD_MCP_SETUP, "Connect AI / MCP (Claude, Antigravity, ChatGPT)");
-        add(CMD_GUIDE, "Show Quick Guide Inside Card");
-        add(CMD_HELP, "Help, Shortcuts & Support");
-        sep();
-        add(CMD_EXIT, "Exit Zen Pulse");
+        // 1) Pin toggle
+        add_to(hmenu, CMD_PIN, if pinned { "Unpin (Auto-Collapse)" } else { "Pin Open (Expanded)" });
+
+        // 2) Focus & Soundscape submenu
+        let sub_focus = CreatePopupMenu();
+        add_to(sub_focus, CMD_FOCUS, if focus_on { "Pause 25m Focus" } else { "Start 25m Pomodoro Focus" });
+        add_to(sub_focus, CMD_AUDIO, if audio_on { "Mute Soundscape" } else { "Play Soundscape (Brown / Binaural)" });
+        add_sub(hmenu, sub_focus, "Focus && Soundscape");
+        sep(hmenu);
+
+        // 3) Appearance submenu (4 themes)
+        let sub_theme = CreatePopupMenu();
+        add_to(sub_theme, CMD_THEME_NILE, "Nile Dusk (Default Dark)");
+        add_to(sub_theme, CMD_THEME_SIWA, "Siwa Linen (Daytime Light)");
+        add_to(sub_theme, CMD_THEME_WASHI, "Washi Dark (Japanese)");
+        add_to(sub_theme, CMD_THEME_CAIRO, "Cairo Sand (Warm)");
+        add_sub(hmenu, sub_theme, "Appearance");
+
+        // 4) Language submenu (clean labels, zero BiDi paren flip)
+        let sub_lang = CreatePopupMenu();
+        add_to(sub_lang, CMD_PERSONA_EG, "Arabic / Egyptian");
+        add_to(sub_lang, CMD_PERSONA_KYOTO, "English — Kyoto Calm");
+        add_to(sub_lang, CMD_PERSONA_DATA, "Numbers Only — Pure Data");
+        add_sub(hmenu, sub_lang, "Language");
+
+        // 5) Wanis & Cloud submenu
+        let sub_cloud = CreatePopupMenu();
+        add_to(sub_cloud, CMD_WANIS_CARD, "Copy Wanis Care Card for WhatsApp");
+        add_to(sub_cloud, CMD_NET_RESCUE, "Network Rescue — Wi-Fi / Router / DNS");
+        sep(sub_cloud);
+        add_to(sub_cloud, CMD_CLOUD_APP, "Mobile Cloud Hub (/app)");
+        add_to(sub_cloud, CMD_MCP_SETUP, "Connect AI / MCP (Claude, ChatGPT)");
+        add_sub(hmenu, sub_cloud, "Wanis && Cloud");
+        sep(hmenu);
+
+        // 6) Studio, Guide & Help submenu + Exit
+        let sub_help = CreatePopupMenu();
+        add_to(sub_help, CMD_STUDIO, "Open Theme && Charm Studio");
+        add_to(sub_help, CMD_GUIDE, "Show Quick Guide Inside Card");
+        add_to(sub_help, CMD_HELP, "Help, Shortcuts && Support");
+        add_sub(hmenu, sub_help, "Studio, Guide && Help");
+        add_to(hmenu, CMD_EXIT, "Exit Maqam Pulse");
 
         let mut pt: POINT = mem::zeroed();
         let _ = GetCursorPos(&mut pt);
