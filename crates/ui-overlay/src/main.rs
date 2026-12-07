@@ -1071,8 +1071,8 @@ try {
   if (Test-Path $dst) { Move-Item -Path $dst -Destination $old -Force }
   try {
     Copy-Item -Path $newExe.FullName -Destination $dst -Force
-    # Launch NEW instance detached via explorer.exe BEFORE stopping old PIDs!
-    Start-Process explorer.exe -ArgumentList "`"$dst`""
+    # Launch NEW instance with --pinned BEFORE stopping old PIDs!
+    Start-Process -FilePath $dst -ArgumentList '--pinned'
     $started = $false
     for ($i = 0; $i -lt 15; $i++) {
       Start-Sleep -Milliseconds 250
