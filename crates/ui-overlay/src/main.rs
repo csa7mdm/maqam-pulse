@@ -1012,11 +1012,22 @@ mod win32_overlay {
         )
     }
 
+    fn cleanup_old_shadow_binary() {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                let old = dir.join("zen-pulse.old.exe");
+                if old.exists() {
+                    let _ = std::fs::remove_file(&old);
+                }
+            }
+        }
+    }
+
     fn run_1click_updater(hwnd: HWND) {
         record_ui_interaction("ui_check_update");
         STATE.with(|cell| {
             if let Some(s) = cell.borrow_mut().as_mut() {
-                s.status_text = "جاري فحص التحديثات (v1.5.0)...".to_string();
+                s.status_text = "جاري فحص التحديثات (v1.6.2)...".to_string();
             }
         });
         unsafe {
@@ -1026,15 +1037,15 @@ mod win32_overlay {
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework
 try {
-  $cur='v1.5.0'
-  $rel=Invoke-RestMethod -Uri 'https://api.github.com/repos/csa7mdm/maqam-pulse/releases/latest' -Headers @{'User-Agent'='MaqamPulse-Updater/1.5'} -TimeoutSec 15
+  $cur='v1.6.2'
+  $rel=Invoke-RestMethod -Uri 'https://api.github.com/repos/csa7mdm/maqam-pulse/releases/latest' -Headers @{'User-Agent'='MaqamPulse-Updater/1.6'} -TimeoutSec 15
   $curVer = [version]($cur.TrimStart('v'))
   $relVer = [version]($rel.tag_name.TrimStart('v'))
   if ($relVer -le $curVer) {
     [System.Windows.MessageBox]::Show("You are already on the latest Maqam Pulse ($cur)!", "Maqam Pulse Updater", 'OK', 'Information') | Out-Null
     exit 0
   }
-  $ans = [System.Windows.MessageBox]::Show("New version $($rel.tag_name) is available (current: $cur). Download and install now?", "Maqam Pulse Updater", 'YesNo', 'Question')
+  $ans = [System.Windows.MessageBox]::Show("New version $($rel.tag_name) is available (current: $cur). Install with Zero-Downtime Shadow-Swap now?", "Maqam Pulse Updater", 'YesNo', 'Question')
   if ($ans -ne 'Yes') { exit 0 }
   $zipAsset = $rel.assets | Where-Object { $_.name -like '*portable*.zip' } | Select-Object -First 1
   if (-not $zipAsset) { Start-Process $rel.html_url; exit 0 }
@@ -1051,13 +1062,32 @@ try {
   Expand-Archive -Path $zipPath -DestinationPath $tmp -Force
   $newExe = Get-ChildItem -Path $tmp -Filter 'zen-pulse.exe' -Recurse | Select-Object -First 1
   if (-not $newExe) { throw "zen-pulse.exe not found in archive" }
+
+  # Windows Atomic Shadow-Swap (Chrome / VS Code / Discord Pattern — Zero-Downtime!)
   $dst = Join-Path $env:LOCALAPPDATA 'ZenPulse\zen-pulse.exe'
-  Get-Process -Name 'zen-pulse' -ErrorAction SilentlyContinue | Stop-Process -Force
-  Start-Sleep -Milliseconds 450
-  Copy-Item $newExe.FullName $dst -Force
-  Start-Process -FilePath $dst
+  $old = Join-Path $env:LOCALAPPDATA 'ZenPulse\zen-pulse.old.exe'
+  $oldPids = @(Get-Process -Name 'zen-pulse' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+  if (Test-Path $old) { Remove-Item $old -Force -ErrorAction SilentlyContinue }
+  if (Test-Path $dst) { Move-Item -Path $dst -Destination $old -Force }
+  try {
+    Copy-Item -Path $newExe.FullName -Destination $dst -Force
+    # Launch NEW instance detached via explorer.exe BEFORE stopping old PIDs!
+    Start-Process explorer.exe -ArgumentList "`"$dst`""
+    $started = $false
+    for ($i = 0; $i -lt 15; $i++) {
+      Start-Sleep -Milliseconds 250
+      $nowPids = @(Get-Process -Name 'zen-pulse' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+      if ($nowPids | Where-Object { $oldPids -notcontains $_ }) { $started = $true; break }
+    }
+    if (-not $started) { throw "New instance did not come up; keeping old version alive." }
+    foreach ($opid in $oldPids) { Stop-Process -Id $opid -Force -ErrorAction SilentlyContinue }
+  } catch {
+    # Rollback atomically if anything failed — user's old app stays running!
+    if ((Test-Path $old) -and -not (Test-Path $dst)) { Move-Item -Path $old -Destination $dst -Force -ErrorAction SilentlyContinue }
+    throw
+  }
 } catch {
-  [System.Windows.MessageBox]::Show("Could not check updates right now:`n$($_.Exception.Message)`n`nCurrent version: v1.5.0", "Maqam Pulse Updater", 'OK', 'Warning') | Out-Null
+  [System.Windows.MessageBox]::Show("Could not complete update right now:`n$($_.Exception.Message)`n`nCurrent version: v1.6.2 (still running safely)", "Maqam Pulse Updater", 'OK', 'Warning') | Out-Null
 }
 "#;
         let encoded_path = std::env::temp_dir().join("maqam_pulse_updater.ps1");
@@ -3614,6 +3644,7 @@ try {
         start_pinned: bool,
         duration_secs: Option<u64>,
     ) {
+        cleanup_old_shadow_binary();
         let opacity = theme.opacity;
         STATE.with(|cell| {
             *cell.borrow_mut() = Some(OverlayState::new(
@@ -3673,6 +3704,18 @@ try {
             STATE.with(|c| {
                 if let Some(s) = c.borrow_mut().as_mut() {
                     apply_window_geometry(hwnd, s);
+                    let (w, h) = current_window_dims(s);
+                    log_line(&format!(
+                        "overlay_started pid={} hwnd={:?} pos=({},{}) size={}x{} expanded={} wide={}",
+                        std::process::id(),
+                        hwnd,
+                        s.pos_x,
+                        s.pos_y,
+                        w,
+                        h,
+                        s.expanded,
+                        s.wide_deck
+                    ));
                 }
             });
             let _ = RegisterHotKey(hwnd, HOTKEY_TOGGLE, MOD_CONTROL | MOD_ALT, 'Z' as u32);
