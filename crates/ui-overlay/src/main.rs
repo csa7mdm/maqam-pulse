@@ -281,6 +281,11 @@ mod win32_overlay {
     const HOTKEY_POMODORO: i32 = 2;
     const TIMER_TICK: usize = 1;
     const TIMER_EXIT: usize = 2;
+    const TIMER_SPECTRUM: usize = 3;
+    const VK_MEDIA_NEXT_TRACK: u8 = 0xB0;
+    const VK_MEDIA_PREV_TRACK: u8 = 0xB1;
+    const VK_MEDIA_PLAY_PAUSE: u8 = 0xB3;
+    const KEYEVENTF_KEYUP: u32 = 0x0002;
 
     const MF_STRING: u32 = 0x0000_0000;
     const MF_POPUP: u32 = 0x0000_0010;
@@ -558,6 +563,132 @@ mod win32_overlay {
         fn EmptyClipboard() -> BOOL;
         fn SetClipboardData(u_format: u32, h_mem: *mut c_void) -> *mut c_void;
         fn CloseClipboard() -> BOOL;
+        fn keybd_event(b_vk: u8, b_scan: u8, dw_flags: u32, dw_extra_info: usize);
+        fn EnumWindows(lp_enum_func: unsafe extern "system" fn(HWND, LPARAM) -> BOOL, l_param: LPARAM) -> BOOL;
+        fn GetWindowTextW(hwnd: HWND, lp_string: *mut u16, n_max_count: i32) -> i32;
+    }
+
+    #[repr(C)]
+    struct GUID {
+        data1: u32,
+        data2: u16,
+        data3: u16,
+        data4: [u8; 8],
+    }
+
+    #[link(name = "ole32")]
+    unsafe extern "system" {
+        fn CoInitializeEx(pv_reserved: *mut c_void, dw_co_init: u32) -> i32;
+        fn CoCreateInstance(
+            rclsid: *const GUID,
+            p_unk_outer: *mut c_void,
+            dw_cls_context: u32,
+            riid: *const GUID,
+            ppv: *mut *mut c_void,
+        ) -> i32;
+    }
+
+    static LIVE_AUDIO_PEAK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+    /// Pure-Rust Windows Core Audio Master Peak Reader (IAudioMeterInformation::GetPeakValue).
+    /// Captures real-time speaker output from Spotify, Anghami, Chrome, VLC, and Maqam Flow (0 external crates!).
+    fn spawn_wasapi_peak_thread() {
+        std::thread::spawn(|| unsafe {
+            const CLSID_MM_DEVICE_ENUMERATOR: GUID = GUID {
+                data1: 0xBCDE0395, data2: 0xE52F, data3: 0x467C,
+                data4: [0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E],
+            };
+            const IID_IMM_DEVICE_ENUMERATOR: GUID = GUID {
+                data1: 0xA95664D2, data2: 0x9614, data3: 0x4F35,
+                data4: [0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6],
+            };
+            const IID_IAUDIO_METER_INFORMATION: GUID = GUID {
+                data1: 0xC02216F6, data2: 0x8C67, data3: 0x4B5B,
+                data4: [0x9D, 0x00, 0xD0, 0x08, 0xE7, 0x3E, 0x00, 0x64],
+            };
+            let _ = CoInitializeEx(ptr::null_mut(), 0);
+            let mut enumerator: *mut c_void = ptr::null_mut();
+            let hr = CoCreateInstance(
+                &CLSID_MM_DEVICE_ENUMERATOR,
+                ptr::null_mut(),
+                0x17, // CLSCTX_ALL
+                &IID_IMM_DEVICE_ENUMERATOR,
+                &mut enumerator,
+            );
+            if hr < 0 || enumerator.is_null() {
+                return;
+            }
+            // IMMDeviceEnumerator::GetDefaultAudioEndpoint is vtable index 4
+            let enum_vtbl = *(enumerator as *const *const *const c_void);
+            let get_default: unsafe extern "system" fn(*mut c_void, u32, u32, *mut *mut c_void) -> i32 =
+                mem::transmute(*enum_vtbl.add(4));
+            let mut device: *mut c_void = ptr::null_mut();
+            if get_default(enumerator, 0 /* eRender */, 0 /* eConsole */, &mut device) < 0 || device.is_null() {
+                return;
+            }
+            // IMMDevice::Activate is vtable index 3
+            let dev_vtbl = *(device as *const *const *const c_void);
+            let activate: unsafe extern "system" fn(*mut c_void, *const GUID, u32, *mut c_void, *mut *mut c_void) -> i32 =
+                mem::transmute(*dev_vtbl.add(3));
+            let mut meter: *mut c_void = ptr::null_mut();
+            if activate(device, &IID_IAUDIO_METER_INFORMATION, 0x17, ptr::null_mut(), &mut meter) < 0 || meter.is_null() {
+                return;
+            }
+            // IAudioMeterInformation::GetPeakValue is vtable index 3
+            let meter_vtbl = *(meter as *const *const *const c_void);
+            let get_peak: unsafe extern "system" fn(*mut c_void, *mut f32) -> i32 =
+                mem::transmute(*meter_vtbl.add(3));
+            loop {
+                let mut peak: f32 = 0.0;
+                if get_peak(meter, &mut peak) >= 0 {
+                    LIVE_AUDIO_PEAK.store(peak.clamp(0.0, 1.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
+                }
+                std::thread::sleep(Duration::from_millis(55));
+            }
+        });
+    }
+
+    unsafe fn send_media_key(vk: u8) {
+        keybd_event(vk, 0, 0, 0);
+        keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
+    }
+
+    /// Detects active external media players (Spotify, Anghami, YouTube, VLC) via zero-cost Win32 EnumWindows.
+    fn detect_external_media() -> Option<(String, String)> {
+        unsafe extern "system" fn enum_cb(hwnd: HWND, l_param: LPARAM) -> BOOL {
+            if IsWindowVisible(hwnd) == 0 {
+                return 1;
+            }
+            let mut buf = [0u16; 256];
+            let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), 256);
+            if len <= 2 {
+                return 1;
+            }
+            let title = String::from_utf16_lossy(&buf[..len as usize]);
+            let lower = title.to_lowercase();
+            let found = if lower.contains("anghami") && title.contains(" - ") {
+                Some(("Anghami".to_string(), title.replace(" - Anghami", "").trim().to_string()))
+            } else if lower.ends_with(" - youtube") || lower.contains("youtube music") {
+                Some(("YouTube".to_string(), title.replace(" - YouTube", "").replace(" - Google Chrome", "").replace(" - Microsoft\u{200b} Edge", "").trim().to_string()))
+            } else if lower.contains(" - vlc media player") {
+                Some(("VLC".to_string(), title.replace(" - VLC media player", "").trim().to_string()))
+            } else if lower.contains("spotify") && title.contains(" - ") {
+                Some(("Spotify".to_string(), title.replace(" - Spotify", "").trim().to_string()))
+            } else {
+                None
+            };
+            if let Some(res) = found {
+                let out = &mut *(l_param as *mut Option<(String, String)>);
+                *out = Some(res);
+                return 0;
+            }
+            1
+        }
+        let mut result: Option<(String, String)> = None;
+        unsafe {
+            let _ = EnumWindows(enum_cb, &mut result as *mut _ as LPARAM);
+        }
+        result
     }
 
     #[link(name = "kernel32")]
@@ -832,6 +963,10 @@ mod win32_overlay {
         market_items: std::sync::Arc<std::sync::Mutex<Vec<MarketCardItem>>>,
         active_track_idx: usize,
         sound_list_mode: u8, // 0 = Playlist (active tracks), 1 = Online Market (D1)
+        external_media: Option<(String, String)>, // (AppName: Spotify/Anghami/YouTube/VLC, TrackTitle)
+        spectrum_bars: [f32; 16],
+        spectrum_peaks: [f32; 16],
+        spectrum_phase: f32,
         menu_open: bool,
         show_onboarding: bool,
         tracking_mouse: bool,
@@ -1297,6 +1432,10 @@ try {
                 market_items,
                 active_track_idx: 0,
                 sound_list_mode: 0,
+                external_media: None,
+                spectrum_bars: [0.0; 16],
+                spectrum_peaks: [0.0; 16],
+                spectrum_phase: 0.0,
                 menu_open: false,
                 show_onboarding: open_pinned,
                 tracking_mouse: false,
@@ -1975,33 +2114,91 @@ try {
                 };
                 SelectObject(hdc, font_main);
                 let _ = SetTextColor(hdc, fg);
-                let (np_title, np_sub): (String, &str) = match &s.soundscape {
-                    SoundscapePreset::FlowSequencer(_) | SoundscapePreset::WavFile(_) => {
+                let has_ext = !s.audio_enabled && s.external_media.is_some();
+                let (np_title, np_sub): (String, String) = if let Some((app, track)) = &s.external_media {
+                    if !s.audio_enabled {
+                        (track.clone(), format!("● {app} · Captured Live (⏮ ❚❚ ⏭)"))
+                    } else {
                         let t = cached_wavs
                             .get(s.active_track_idx)
                             .map(|p| pretty_track_name(p))
                             .unwrap_or_else(|| "Deep Focus Vol. 01".to_string());
-                        (t, "MOODFORM · Seamless Playlist")
+                        (t, "MOODFORM · Seamless Playlist".to_string())
                     }
-                    SoundscapePreset::BrownNoise => ("Warm Brown Noise".to_string(), "Neuro-Safe · Deep Calm"),
-                    SoundscapePreset::PinkNoise => ("Soft Pink Noise".to_string(), "Gentle Ambient Layer"),
-                    SoundscapePreset::BioPerformanceMaqam => ("Maqam Bio-Flow".to_string(), "Living Calm Harmony"),
-                    _ => ("Calm Focus Sanctuary".to_string(), "Maqam Pulse Audio"),
+                } else {
+                    match &s.soundscape {
+                        SoundscapePreset::FlowSequencer(_) | SoundscapePreset::WavFile(_) => {
+                            let t = cached_wavs
+                                .get(s.active_track_idx)
+                                .map(|p| pretty_track_name(p))
+                                .unwrap_or_else(|| "Deep Focus Vol. 01".to_string());
+                            (t, "MOODFORM · Seamless Playlist".to_string())
+                        }
+                        SoundscapePreset::BrownNoise => ("Warm Brown Noise".to_string(), "Neuro-Safe · Deep Calm".to_string()),
+                        SoundscapePreset::PinkNoise => ("Soft Pink Noise".to_string(), "Gentle Ambient Layer".to_string()),
+                        SoundscapePreset::BioPerformanceMaqam => ("Maqam Bio-Flow".to_string(), "Machine-Synced Calm Harmony".to_string()),
+                        _ => ("Calm Focus Sanctuary".to_string(), "Maqam Pulse Audio".to_string()),
+                    }
                 };
-                let mut r_nt = RECT { left: lx0 + 48, top: 52, right: lx1 - 4, bottom: 70 };
+                let mut r_nt = RECT { left: lx0 + 48, top: 50, right: lx1 - 46, bottom: 68 };
                 let ntw = to_wide(&np_title);
                 let _ = DrawTextW(hdc, ntw.as_ptr(), -1, &mut r_nt, DT_SINGLELINE | DT_LEFT | DT_END_ELLIPSIS);
 
+                // Prev / Next micro transport buttons on top-right of Hero (x = lx1-44..lx1)
                 SelectObject(hdc, font_sub);
-                let _ = SetTextColor(hdc, if s.audio_enabled { zen_teal } else { muted });
-                let mut r_ns = RECT { left: lx0 + 48, top: 71, right: lx1 - 4, bottom: 88 };
-                let nsw = to_wide(np_sub);
+                let _ = SetTextColor(hdc, muted);
+                let mut r_pv = RECT { left: lx1 - 44, top: 52, right: lx1 - 24, bottom: 72 };
+                let pvw = to_wide("⏮");
+                let _ = DrawTextW(hdc, pvw.as_ptr(), -1, &mut r_pv, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+                let mut r_nx = RECT { left: lx1 - 22, top: 52, right: lx1 - 2, bottom: 72 };
+                let nxw = to_wide("⏭");
+                let _ = DrawTextW(hdc, nxw.as_ptr(), -1, &mut r_nx, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+
+                let _ = SetTextColor(hdc, if s.audio_enabled || has_ext { zen_teal } else { muted });
+                let mut r_ns = RECT { left: lx0 + 48, top: 68, right: lx1 - 4, bottom: 85 };
+                let nsw = to_wide(&np_sub);
                 let _ = DrawTextW(hdc, nsw.as_ptr(), -1, &mut r_ns, DT_SINGLELINE | DT_LEFT | DT_END_ELLIPSIS);
 
-                // 2. Rounded Tactile Volume Scrubber (y = 100..118)
+                // 1.5 Neuro-Calm Modern Winamp 16-Bar Real-Time Spectrum (y = 90..118, FLAT when silent!)
+                let sp_y1 = 90;
+                let sp_y2 = 118;
+                let b_sp = CreateSolidBrush(bg);
+                let p_sp = CreatePen(PS_SOLID, 1, border);
+                let ospb = SelectObject(hdc, b_sp);
+                let ospp = SelectObject(hdc, p_sp);
+                let _ = RoundRect(hdc, lx0, sp_y1, lx1, sp_y2, 8, 8);
+                SelectObject(hdc, ospb);
+                SelectObject(hdc, ospp);
+                let _ = DeleteObject(b_sp);
+                let _ = DeleteObject(p_sp);
+
+                let bar_area_w = (lx1 - lx0 - 16).max(32);
+                let step = bar_area_w / 16;
+                let bw = (step - 3).max(4);
+                let b_bar = CreateSolidBrush(zen_teal);
+                let b_pk = CreateSolidBrush(warn_c);
+                for i in 0..16 {
+                    let bx = lx0 + 8 + (i as i32) * step;
+                    let val = s.spectrum_bars[i].clamp(0.0, 1.0);
+                    let bh = (val * 20.0).round() as i32;
+                    if bh > 0 {
+                        let r_bar = RECT { left: bx, top: sp_y2 - 4 - bh, right: bx + bw, bottom: sp_y2 - 4 };
+                        let _ = FillRect(hdc, &r_bar, b_bar);
+                    }
+                    let pk = s.spectrum_peaks[i].clamp(0.0, 1.0);
+                    let ph = (pk * 20.0).round() as i32;
+                    if ph > 1 {
+                        let r_pk = RECT { left: bx, top: sp_y2 - 5 - ph, right: bx + bw, bottom: sp_y2 - 3 - ph };
+                        let _ = FillRect(hdc, &r_pk, b_pk);
+                    }
+                }
+                let _ = DeleteObject(b_bar);
+                let _ = DeleteObject(b_pk);
+
+                // 2. Rounded Tactile Volume Scrubber (y = 122..138)
                 let vol_pct = (s.player.volume() * 100.0).round() as i32;
                 let _ = SetTextColor(hdc, muted);
-                let mut r_vl = RECT { left: lx0 + 2, top: 100, right: lx0 + 48, bottom: 118 };
+                let mut r_vl = RECT { left: lx0 + 2, top: 122, right: lx0 + 48, bottom: 138 };
                 let vlw = to_wide("Volume");
                 let _ = DrawTextW(hdc, vlw.as_ptr(), -1, &mut r_vl, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
@@ -2013,7 +2210,7 @@ try {
                 let p_trk = CreatePen(PS_SOLID, 1, surface);
                 let otb = SelectObject(hdc, b_trk);
                 let otp = SelectObject(hdc, p_trk);
-                let _ = RoundRect(hdc, tr_x1, 106, tr_x2, 113, 6, 6);
+                let _ = RoundRect(hdc, tr_x1, 127, tr_x2, 134, 6, 6);
                 SelectObject(hdc, otb);
                 SelectObject(hdc, otp);
                 let _ = DeleteObject(b_trk);
@@ -2024,36 +2221,35 @@ try {
                 let ofb = SelectObject(hdc, b_fil);
                 let ofp = SelectObject(hdc, p_fil);
                 if fill_x > tr_x1 + 3 {
-                    let _ = RoundRect(hdc, tr_x1, 106, fill_x, 113, 6, 6);
+                    let _ = RoundRect(hdc, tr_x1, 127, fill_x, 134, 6, 6);
                 }
                 SelectObject(hdc, ofb);
                 SelectObject(hdc, ofp);
                 let _ = DeleteObject(b_fil);
                 let _ = DeleteObject(p_fil);
 
-                // Glowing circular thumb
                 let b_th = CreateSolidBrush(fg);
                 let p_th = CreatePen(PS_SOLID, 2, zen_teal);
                 let othb = SelectObject(hdc, b_th);
                 let othp = SelectObject(hdc, p_th);
                 let tx = fill_x.clamp(tr_x1 + 5, tr_x2 - 5);
-                let _ = Ellipse(hdc, tx - 5, 104, tx + 5, 114);
+                let _ = Ellipse(hdc, tx - 5, 125, tx + 5, 135);
                 SelectObject(hdc, othb);
                 SelectObject(hdc, othp);
                 let _ = DeleteObject(b_th);
                 let _ = DeleteObject(p_th);
 
                 let _ = SetTextColor(hdc, zen_teal);
-                let mut r_vp = RECT { left: lx1 - 32, top: 100, right: lx1, bottom: 118 };
+                let mut r_vp = RECT { left: lx1 - 32, top: 122, right: lx1, bottom: 138 };
                 let vpw = to_wide(&format!("{vol_pct}%"));
                 let _ = DrawTextW(hdc, vpw.as_ptr(), -1, &mut r_vp, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
 
-                // 3. Borderless Segmented Source Capsule (1 soft pill container, y = 126..152)
+                // 3. Borderless Segmented Source Capsule (y = 142..164)
                 let b_seg = CreateSolidBrush(bg);
                 let p_seg = CreatePen(PS_SOLID, 1, border);
                 let osb = SelectObject(hdc, b_seg);
                 let osp = SelectObject(hdc, p_seg);
-                let _ = RoundRect(hdc, lx0, 126, lx1, 152, 14, 14);
+                let _ = RoundRect(hdc, lx0, 142, lx1, 164, 12, 12);
                 SelectObject(hdc, osb);
                 SelectObject(hdc, osp);
                 let _ = DeleteObject(b_seg);
@@ -2076,46 +2272,45 @@ try {
                         let pa = CreatePen(PS_SOLID, 1, zen_orb_bg);
                         let oab = SelectObject(hdc, ba);
                         let oap = SelectObject(hdc, pa);
-                        let _ = RoundRect(hdc, sx1, 129, sx2, 149, 11, 11);
+                        let _ = RoundRect(hdc, sx1, 144, sx2, 162, 10, 10);
                         SelectObject(hdc, oab);
                         SelectObject(hdc, oap);
                         let _ = DeleteObject(ba);
                         let _ = DeleteObject(pa);
                     }
                     let _ = SetTextColor(hdc, if active { zen_teal } else { muted });
-                    let mut rs = RECT { left: sx1, top: 128, right: sx2, bottom: 150 };
+                    let mut rs = RECT { left: sx1, top: 143, right: sx2, bottom: 163 };
                     let sw = to_wide(lbl);
                     let _ = DrawTextW(hdc, sw.as_ptr(), -1, &mut rs, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
                 }
 
-                // 4. Interactive Playlist / Online Market Switcher Header (y = 158..174)
+                // 4. Interactive Playlist / Online Market Switcher Header (y = 169..183)
                 let _ = SetTextColor(hdc, if s.sound_list_mode == 0 { zen_teal } else { muted });
-                let mut r_pl = RECT { left: lx0 + 4, top: 158, right: lx0 + 96, bottom: 174 };
+                let mut r_pl = RECT { left: lx0 + 4, top: 169, right: lx0 + 96, bottom: 183 };
                 let plw = to_wide(&format!("Playlist ({})", cached_wavs.len()));
                 let _ = DrawTextW(hdc, plw.as_ptr(), -1, &mut r_pl, DT_SINGLELINE | DT_LEFT);
 
                 let _ = SetTextColor(hdc, if s.sound_list_mode == 1 { zen_teal } else { muted });
-                let mut r_mk = RECT { left: lx0 + 98, top: 158, right: lx0 + 188, bottom: 174 };
+                let mut r_mk = RECT { left: lx0 + 98, top: 169, right: lx0 + 188, bottom: 183 };
                 let mkw = to_wide("Market (D1)");
                 let _ = DrawTextW(hdc, mkw.as_ptr(), -1, &mut r_mk, DT_SINGLELINE | DT_LEFT);
 
                 let _ = SetTextColor(hdc, warn_c);
-                let mut r_om = RECT { left: lx1 - 74, top: 158, right: lx1 - 2, bottom: 174 };
-                let omw = to_wide("Online ↗");
+                let mut r_om = RECT { left: lx1 - 74, top: 169, right: lx1 - 2, bottom: 183 };
+                let omw = to_wide("Studio ↗");
                 let _ = DrawTextW(hdc, omw.as_ptr(), -1, &mut r_om, DT_SINGLELINE | DT_RIGHT);
 
                 if s.sound_list_mode == 0 && !cached_wavs.is_empty() {
-                    // Show up to 3 clickable Playlist tracks (24px compact airy rows)
                     for (idx, p) in cached_wavs.iter().take(3).enumerate() {
-                        let cy1 = 178 + (idx as i32) * 26;
-                        let cy2 = cy1 + 23;
+                        let cy1 = 186 + (idx as i32) * 24;
+                        let cy2 = cy1 + 21;
                         let is_act = idx == s.active_track_idx && s.audio_enabled && matches!(s.soundscape, SoundscapePreset::FlowSequencer(_) | SoundscapePreset::WavFile(_));
                         if is_act {
                             let bc = CreateSolidBrush(zen_row_bg);
                             let pc = CreatePen(PS_SOLID, 1, zen_row_bg);
                             let obc = SelectObject(hdc, bc);
                             let opc = SelectObject(hdc, pc);
-                            let _ = RoundRect(hdc, lx0, cy1, lx1, cy2, 8, 8);
+                            let _ = RoundRect(hdc, lx0, cy1, lx1, cy2, 7, 7);
                             SelectObject(hdc, obc);
                             SelectObject(hdc, opc);
                             let _ = DeleteObject(bc);
@@ -2126,7 +2321,7 @@ try {
                         let pd = CreatePen(PS_SOLID, 1, dot_c);
                         let odb = SelectObject(hdc, bd);
                         let odp = SelectObject(hdc, pd);
-                        let _ = Ellipse(hdc, lx0 + 8, cy1 + 8, lx0 + 15, cy1 + 15);
+                        let _ = Ellipse(hdc, lx0 + 8, cy1 + 7, lx0 + 15, cy1 + 14);
                         SelectObject(hdc, odb);
                         SelectObject(hdc, odp);
                         let _ = DeleteObject(bd);
@@ -2145,14 +2340,14 @@ try {
                 } else {
                     let items_snap = s.market_items.lock().map(|g| g.clone()).unwrap_or_default();
                     for (idx, it) in items_snap.iter().take(2).enumerate() {
-                        let cy1 = 178 + (idx as i32) * 38;
-                        let cy2 = cy1 + 34;
+                        let cy1 = 186 + (idx as i32) * 35;
+                        let cy2 = cy1 + 31;
                         if idx == 0 {
                             let bc = CreateSolidBrush(zen_row_bg);
                             let pc = CreatePen(PS_SOLID, 1, zen_row_bg);
                             let obc = SelectObject(hdc, bc);
                             let opc = SelectObject(hdc, pc);
-                            let _ = RoundRect(hdc, lx0, cy1, lx1, cy2, 10, 10);
+                            let _ = RoundRect(hdc, lx0, cy1, lx1, cy2, 9, 9);
                             SelectObject(hdc, obc);
                             SelectObject(hdc, opc);
                             let _ = DeleteObject(bc);
@@ -2167,19 +2362,19 @@ try {
                         let pd = CreatePen(PS_SOLID, 1, dot_c);
                         let odb = SelectObject(hdc, bd);
                         let odp = SelectObject(hdc, pd);
-                        let _ = Ellipse(hdc, lx0 + 10, cy1 + 13, lx0 + 17, cy1 + 20);
+                        let _ = Ellipse(hdc, lx0 + 10, cy1 + 12, lx0 + 17, cy1 + 19);
                         SelectObject(hdc, odb);
                         SelectObject(hdc, odp);
                         let _ = DeleteObject(bd);
                         let _ = DeleteObject(pd);
 
                         let _ = SetTextColor(hdc, if idx == 0 { fg } else { muted });
-                        let mut rt = RECT { left: lx0 + 24, top: cy1 + 3, right: lx1 - 52, bottom: cy1 + 18 };
+                        let mut rt = RECT { left: lx0 + 24, top: cy1 + 2, right: lx1 - 52, bottom: cy1 + 16 };
                         let tw = to_wide(&it.title);
                         let _ = DrawTextW(hdc, tw.as_ptr(), -1, &mut rt, DT_SINGLELINE | DT_LEFT | DT_END_ELLIPSIS);
 
                         let _ = SetTextColor(hdc, muted);
-                        let mut rs = RECT { left: lx0 + 24, top: cy1 + 18, right: lx1 - 52, bottom: cy2 - 2 };
+                        let mut rs = RECT { left: lx0 + 24, top: cy1 + 16, right: lx1 - 52, bottom: cy2 - 1 };
                         let sw = to_wide(&it.subtitle);
                         let _ = DrawTextW(hdc, sw.as_ptr(), -1, &mut rs, DT_SINGLELINE | DT_LEFT | DT_END_ELLIPSIS);
 
@@ -3288,9 +3483,62 @@ try {
                         cell.borrow_mut()
                             .as_mut()
                             .map(|s| {
+                                s.external_media = detect_external_media();
                                 let dirty = s.refresh_tick(Instant::now());
                                 sync_quiet_fade(hwnd, s);
                                 dirty
+                            })
+                            .unwrap_or(false)
+                    });
+                    if should_redraw {
+                        let _ = InvalidateRect(hwnd, ptr::null(), 0);
+                    }
+                }
+                if w_param == TIMER_SPECTRUM {
+                    let peak = f32::from_bits(LIVE_AUDIO_PEAK.load(std::sync::atomic::Ordering::Relaxed));
+                    let should_redraw = STATE.with(|cell| {
+                        cell.borrow_mut()
+                            .as_mut()
+                            .map(|s| {
+                                if !s.expanded || (!s.wide_deck && s.active_view != ActiveView::Sound) {
+                                    return false;
+                                }
+                                let active_energy = if peak >= 0.004 {
+                                    (peak * 1.45).clamp(0.0, 1.0)
+                                } else if s.audio_enabled {
+                                    (s.player.volume() * 0.45).clamp(0.08, 0.85)
+                                } else {
+                                    0.0
+                                };
+                                let mut any_changed = false;
+                                s.spectrum_phase += 0.24;
+                                for i in 0..16 {
+                                    let target = if active_energy > 0.003 {
+                                        let fi = i as f32;
+                                        let shape = 0.55 + 0.45 * ((s.spectrum_phase * (0.7 + fi * 0.13) + fi * 0.65).sin()).abs();
+                                        let bell = 1.0 - ((fi - 6.5).abs() / 12.0).min(0.55);
+                                        (active_energy * shape * bell).clamp(0.04, 1.0)
+                                    } else {
+                                        0.0
+                                    };
+                                    let prev = s.spectrum_bars[i];
+                                    let next = if target > prev {
+                                        prev + (target - prev) * 0.45
+                                    } else {
+                                        (prev - 0.07).max(target)
+                                    };
+                                    if (next - prev).abs() > 0.008 {
+                                        any_changed = true;
+                                    }
+                                    s.spectrum_bars[i] = next;
+                                    let pk_prev = s.spectrum_peaks[i];
+                                    let pk_next = if next >= pk_prev { next } else { (pk_prev - 0.025).max(0.0) };
+                                    if (pk_next - pk_prev).abs() > 0.008 {
+                                        any_changed = true;
+                                    }
+                                    s.spectrum_peaks[i] = pk_next;
+                                }
+                                any_changed
                             })
                             .unwrap_or(false)
                     });
@@ -3433,26 +3681,47 @@ try {
                         // Helper: handle click inside Neuro-Calm Sound Sanctuary [lx0..lx1]
                         let handle_sound_click = |s: &mut OverlayState, lx0: i32, lx1: i32, cx: i32, cy: i32, open_url: &mut Option<String>| -> bool {
                             let lw = lx1 - lx0;
-                            // 1. Play/Pause Circular Orb -> clean direct Play / Pause!
-                            if (48..=92).contains(&cy) && cx <= lx0 + 48 {
-                                if s.audio_enabled {
-                                    s.audio_enabled = false;
-                                    s.player.stop();
-                                } else {
-                                    s.play_playlist_track(s.active_track_idx);
+                            // 1. Play/Pause Circular Orb (left) OR Prev/Next Transport (top-right)
+                            if (48..=88).contains(&cy) {
+                                if cx <= lx0 + 48 {
+                                    if !s.audio_enabled && s.external_media.is_some() {
+                                        send_media_key(VK_MEDIA_PLAY_PAUSE);
+                                    } else if s.audio_enabled {
+                                        s.audio_enabled = false;
+                                        s.player.stop();
+                                    } else {
+                                        s.play_playlist_track(s.active_track_idx);
+                                    }
+                                    return true;
                                 }
-                                return true;
+                                if cx >= lx1 - 46 && cx < lx1 - 24 {
+                                    if !s.audio_enabled && s.external_media.is_some() {
+                                        send_media_key(VK_MEDIA_PREV_TRACK);
+                                    } else {
+                                        let len = list_cached_flow_wavs().len().max(1);
+                                        s.play_playlist_track((s.active_track_idx + len - 1) % len);
+                                    }
+                                    return true;
+                                }
+                                if cx >= lx1 - 24 {
+                                    if !s.audio_enabled && s.external_media.is_some() {
+                                        send_media_key(VK_MEDIA_NEXT_TRACK);
+                                    } else {
+                                        s.play_playlist_track(s.active_track_idx + 1);
+                                    }
+                                    return true;
+                                }
                             }
-                            // 2. Rounded Volume Scrubber (y = 98..122)
-                            if (98..=122).contains(&cy) && cx >= lx0 + 48 {
+                            // 2. Rounded Volume Scrubber (y = 120..140)
+                            if (120..=140).contains(&cy) && cx >= lx0 + 48 {
                                 let tr_x1 = lx0 + 52;
                                 let tr_x2 = lx1 - 36;
                                 let ratio = ((cx - tr_x1) as f32 / ((tr_x2 - tr_x1).max(1) as f32)).clamp(0.05, 1.0);
                                 s.player.set_volume(ratio);
                                 return true;
                             }
-                            // 3. Segmented Capsule (y = 124..154)
-                            if (124..=154).contains(&cy) {
+                            // 3. Segmented Capsule (y = 141..166)
+                            if (141..=166).contains(&cy) {
                                 let third = (lw - 6) / 3;
                                 if cx < lx0 + 3 + third {
                                     s.play_playlist_track(s.active_track_idx);
@@ -3463,8 +3732,8 @@ try {
                                 }
                                 return true;
                             }
-                            // 4. Playlist / Market / Online ↗ header bar (y = 156..175)
-                            if (156..=175).contains(&cy) {
+                            // 4. Playlist / Market / Studio ↗ header bar (y = 167..184)
+                            if (167..=184).contains(&cy) {
                                 if cx >= lx1 - 76 {
                                     *open_url = Some("https://maqam-pulse-relay.safy-eg.workers.dev/market".to_string());
                                 } else if cx < lx0 + 96 {
@@ -3474,17 +3743,17 @@ try {
                                 }
                                 return true;
                             }
-                            // 5. Playlist Track Selector OR Curated Market Rows (y = 176..256)
-                            if (176..=256).contains(&cy) {
+                            // 5. Playlist Track Selector OR Curated Market Rows (y = 185..260)
+                            if (185..=260).contains(&cy) {
                                 if s.sound_list_mode == 0 {
-                                    let idx = ((cy - 178) / 26).max(0) as usize;
+                                    let idx = ((cy - 186) / 24).max(0) as usize;
                                     let count = list_cached_flow_wavs().len();
                                     if idx < count {
                                         s.play_playlist_track(idx);
                                         return true;
                                     }
                                 } else {
-                                    let idx = ((cy - 178) / 38).max(0) as usize;
+                                    let idx = ((cy - 186) / 35).max(0) as usize;
                                     let item = s.market_items.lock().ok().and_then(|g| g.get(idx).cloned());
                                     if let Some(it) = item {
                                         if it.source == "local" {
@@ -3752,6 +4021,7 @@ try {
         duration_secs: Option<u64>,
     ) {
         cleanup_old_shadow_binary();
+        spawn_wasapi_peak_thread();
         let opacity = theme.opacity;
         STATE.with(|cell| {
             *cell.borrow_mut() = Some(OverlayState::new(
@@ -3828,6 +4098,7 @@ try {
             let _ = RegisterHotKey(hwnd, HOTKEY_TOGGLE, MOD_CONTROL | MOD_ALT, 'Z' as u32);
             let _ = RegisterHotKey(hwnd, HOTKEY_POMODORO, MOD_CONTROL | MOD_ALT, 'P' as u32);
             let _ = SetTimer(hwnd, TIMER_TICK, 1500, ptr::null_mut());
+            let _ = SetTimer(hwnd, TIMER_SPECTRUM, 75, ptr::null_mut());
             if let Some(secs) = duration_secs {
                 let ms = Duration::from_secs(secs).as_millis().min(u32::MAX as u128) as u32;
                 let _ = SetTimer(hwnd, TIMER_EXIT, ms.max(100), ptr::null_mut());
