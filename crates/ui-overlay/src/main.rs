@@ -1797,22 +1797,56 @@ try {
                     bg,
                 );
             } else {
+                let zen_teal_hdr: u32 = 0x00D4_EA5E; // Calm Sage-Teal (never alarm-red!)
                 draw_pill_btn(
                     hdc,
-                    RECT { left: w - 86, top: 10, right: w - 60, bottom: 32 },
+                    RECT { left: w - 88, top: 10, right: w - 58, bottom: 32 },
                     "Edit",
                     surface,
                     border,
                     muted,
                 );
-                draw_pill_btn(
-                    hdc,
-                    RECT { left: w - 56, top: 10, right: w - 32, bottom: 32 },
-                    if s.wide_deck { "<<" } else { ">>" },
-                    surface,
-                    if s.wide_deck { accent } else { border },
-                    if s.wide_deck { accent } else { fg },
-                );
+                // Crisp macOS/Linear-style Vector Sidebar/Deck Toggle Icon (zero ugly "<<" / ">>" text!)
+                let bx1 = w - 54;
+                let by1 = 10;
+                let bx2 = w - 30;
+                let by2 = 32;
+                let btn_border = if s.wide_deck { zen_teal_hdr } else { border };
+                let btn_icon = if s.wide_deck { zen_teal_hdr } else { fg };
+                let b_bg = CreateSolidBrush(surface);
+                let p_bg = CreatePen(PS_SOLID, 1, btn_border);
+                let ob = SelectObject(hdc, b_bg);
+                let op = SelectObject(hdc, p_bg);
+                let _ = RoundRect(hdc, bx1, by1, bx2, by2, 10, 10);
+                SelectObject(hdc, ob);
+                SelectObject(hdc, op);
+                let _ = DeleteObject(b_bg);
+                let _ = DeleteObject(p_bg);
+
+                // Inner sleek dock glyph (12x10): outer frame + left panel (filled when Wide Deck is open)
+                let ix1 = bx1 + 6;
+                let iy1 = by1 + 6;
+                let ix2 = bx2 - 6;
+                let iy2 = by2 - 6;
+                let p_ic = CreatePen(PS_SOLID, 1, btn_icon);
+                let b_ic_bg = CreateSolidBrush(surface);
+                let oib = SelectObject(hdc, b_ic_bg);
+                let oip = SelectObject(hdc, p_ic);
+                let _ = RoundRect(hdc, ix1, iy1, ix2, iy2, 3, 3);
+                // Vertical divider inside dock icon
+                let _ = MoveToEx(hdc, ix1 + 4, iy1 + 1, ptr::null_mut());
+                let _ = LineTo(hdc, ix1 + 4, iy2 - 1);
+                SelectObject(hdc, oib);
+                SelectObject(hdc, oip);
+                let _ = DeleteObject(b_ic_bg);
+                let _ = DeleteObject(p_ic);
+
+                if s.wide_deck {
+                    let b_fill = CreateSolidBrush(zen_teal_hdr);
+                    let r_left = RECT { left: ix1 + 1, top: iy1 + 1, right: ix1 + 4, bottom: iy2 - 1 };
+                    let _ = FillRect(hdc, &r_left, b_fill);
+                    let _ = DeleteObject(b_fill);
+                }
             }
             SelectObject(hdc, font_main);
             let mut xrc = RECT { left: w - 28, top: 10, right: w - 8, bottom: 32 };
