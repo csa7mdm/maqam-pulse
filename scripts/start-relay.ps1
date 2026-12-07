@@ -1,9 +1,9 @@
-<#
+﻿<#
 .SYNOPSIS
-    Maqam Pulse Dual-Transport Mobile Relay (Default: Cloudflare Zero-Knowledge Relay | Pro: Tailscale Direct).
+    Maqam Pulse v1.1.0 — 2-Way Dual-Transport Live Relay (Default: $0 Cloudflare Relay | Pro: Tailscale Direct).
 .EXAMPLE
-    pwsh -File scripts\start-relay.ps1 -PairCode "mq_founder_pc_2026_live" -Once
-    pwsh -File scripts\start-relay.ps1 -PairCode "mq_founder_pc_2026_live" -IntervalSec 20
+    pwsh -File scripts\start-relay.ps1 -PairCode "mq_founder_pc_2026_live" -DeviceLabel "Founder-PC"
+    pwsh -File scripts\start-relay.ps1 -PairCode "mq_founder_pc_2026_live" -AllowActions
     pwsh -File scripts\start-relay.ps1 -Mode tailscale
 #>
 param(
@@ -12,7 +12,8 @@ param(
     [string]$RelayBase = "https://maqam-pulse-relay.safy-eg.workers.dev",
     [string]$PairCode = "",
     [string]$DeviceLabel = $env:COMPUTERNAME,
-    [int]$IntervalSec = 20,
+    [int]$HeartbeatSec = 30,
+    [switch]$AllowActions,
     [switch]$Once
 )
 
@@ -20,8 +21,8 @@ $ErrorActionPreference = "Stop"
 
 if ($Mode -eq "tailscale") {
     $ts = "C:\Program Files\Tailscale\tailscale.exe"
-    if (-not (Test-Path $ts)) { throw "Tailscale not found at $ts. Install Tailscale or use default -Mode cloudflare." }
-    Write-Host "Pro Mode: Starting Tailscale Direct (WireGuard P2P, zero third-party relay)..." -ForegroundColor Cyan
+    if (-not (Test-Path $ts)) { throw "Tailscale not found at $ts." }
+    Write-Host "Pro Mode: Starting Tailscale Direct (WireGuard P2P)..." -ForegroundColor Cyan
     & $ts funnel --bg 7422
     exit $LASTEXITCODE
 }
@@ -34,18 +35,19 @@ if (-not $PairCode) {
 
 $mcpExe = @(
     (Join-Path $env:LOCALAPPDATA "ZenPulse\zen-pulse-mcp.exe"),
-    (Join-Path $PSScriptRoot "..\target\release\zen-pulse-mcp.exe"),
-    (Join-Path $PSScriptRoot "..\_scratch\release_target\release\zen-pulse-mcp.exe")
+    (Join-Path $PSScriptRoot "..\_scratch\release_target\release\zen-pulse-mcp.exe"),
+    (Join-Path $PSScriptRoot "..\target\release\zen-pulse-mcp.exe")
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $mcpExe) { throw "Could not locate zen-pulse-mcp.exe" }
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$mobileUrl = "$RelayBase/m/$PairCode"
-Write-Host "Maqam Pulse Cloudflare Relay (Zero-Knowledge, `$0/mo)" -ForegroundColor Cyan
+Write-Host "Maqam Pulse 2-Way Cloudflare Relay (v1.1.0, `$0/mo)" -ForegroundColor Cyan
 Write-Host "  Device     : $DeviceLabel"
-Write-Host "  Mobile URL : $mobileUrl"
+Write-Host "  Mobile URL : $RelayBase/m/$PairCode"
+Write-Host "  Actions    : $(if ($AllowActions) { 'Guarded Actions Enabled' } else { 'Read-Only Safe Mode' })"
 
-function Push-Once {
+function Push-Snapshot {
+    param([string]$CmdNote = "")
     $diagRaw = & $mcpExe --diagnose | Out-String
     $netRaw  = & $mcpExe --net-doctor | Out-String
     $btRaw   = & $mcpExe --bluetooth | Out-String
@@ -53,20 +55,47 @@ function Push-Once {
     $payload = [ordered]@{
         device_label    = $DeviceLabel
         pushed_at_label = (Get-Date -Format "HH:mm:ss")
+        last_cmd_result = $CmdNote
         diag            = ($diagRaw | ConvertFrom-Json)
         net             = ($netRaw  | ConvertFrom-Json)
         bt              = ($btRaw   | ConvertFrom-Json)
         wanis           = $wanis
     } | ConvertTo-Json -Depth 10 -Compress
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
-    $res = Invoke-RestMethod -Method Post -Uri "$RelayBase/api/relay/push/$PairCode" -ContentType "application/json; charset=utf-8" -Body $bytes -TimeoutSec 15
-    Write-Host ("  [OK {0}] Pushed ephemeral snapshot (ttl={1}s)" -f (Get-Date -Format "HH:mm:ss"), $res.ephemeral_ttl_s) -ForegroundColor Green
+    $null = Invoke-RestMethod -Method Post -Uri "$RelayBase/api/relay/push/$PairCode" -ContentType "application/json; charset=utf-8" -Body $bytes -TimeoutSec 15
+    Write-Host ("  [OK {0}] Live snapshot pushed ({1})" -f (Get-Date -Format "HH:mm:ss"), $(if ($CmdNote) { $CmdNote } else { "heartbeat" })) -ForegroundColor Green
 }
 
-Push-Once
-if (-not $Once) {
-    while ($true) {
-        Start-Sleep -Seconds $IntervalSec
-        try { Push-Once } catch { Write-Host "  [WARN] Push retry: $_" -ForegroundColor Yellow }
+Push-Snapshot -CmdNote "connected"
+if ($Once) { return }
+
+$lastPush = Get-Date
+while ($true) {
+    Start-Sleep -Milliseconds 2200
+    try {
+        $cmd = Invoke-RestMethod -Uri "$RelayBase/api/relay/cmd/$PairCode" -TimeoutSec 10
+        if ($cmd -and $cmd.action) {
+            $note = "Refreshed live!"
+            if ($cmd.action -eq "clean_temp_safe") {
+                if ($AllowActions) {
+                    $req = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"clean_temp_safe","arguments":{"min_age_days":7,"dry_run":false}}}'
+                    $null = $req | & $mcpExe --allow-actions
+                    $note = "تم تنظيف الملفات المؤقتة بأمان ✓"
+                } else {
+                    $note = "معاينة آمنة فقط (فعّل -AllowActions للتنظيف)"
+                }
+            } elseif ($cmd.action -eq "kill_user_process") {
+                $note = "معاينة إغلاق آمن (dry_run=true)"
+            }
+            Push-Snapshot -CmdNote $note
+            $lastPush = Get-Date
+            continue
+        }
+        if (((Get-Date) - $lastPush).TotalSeconds -ge $HeartbeatSec) {
+            Push-Snapshot -CmdNote ""
+            $lastPush = Get-Date
+        }
+    } catch {
+        Write-Host "  [WARN] Poll retry: $_" -ForegroundColor Yellow
     }
 }
