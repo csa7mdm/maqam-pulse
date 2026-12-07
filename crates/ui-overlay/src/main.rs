@@ -566,6 +566,14 @@ mod win32_overlay {
         fn keybd_event(b_vk: u8, b_scan: u8, dw_flags: u32, dw_extra_info: usize);
         fn EnumWindows(lp_enum_func: unsafe extern "system" fn(HWND, LPARAM) -> BOOL, l_param: LPARAM) -> BOOL;
         fn GetWindowTextW(hwnd: HWND, lp_string: *mut u16, n_max_count: i32) -> i32;
+        fn GetWindowThreadProcessId(hwnd: HWND, lpdw_process_id: *mut u32) -> u32;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(dw_desired_access: u32, b_inherit_handle: BOOL, dw_process_id: u32) -> *mut c_void;
+        fn QueryFullProcessImageNameW(h_process: *mut c_void, dw_flags: u32, lp_exe_name: *mut u16, lpdw_size: *mut u32) -> BOOL;
+        fn CloseHandle(h_object: *mut c_void) -> BOOL;
     }
 
     #[repr(C)]
@@ -653,12 +661,30 @@ mod win32_overlay {
         keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
     }
 
-    /// Detects active external media players (Spotify, Anghami, YouTube, VLC) via zero-cost Win32 EnumWindows.
+    /// Detects active external media players (Spotify Desktop, Anghami, YouTube, VLC) via zero-cost Win32 EnumWindows + Process Image Name.
     fn detect_external_media() -> Option<(String, String)> {
-        unsafe extern "system" fn enum_cb(hwnd: HWND, l_param: LPARAM) -> BOOL {
-            if IsWindowVisible(hwnd) == 0 {
-                return 1;
+        unsafe fn process_exe_lower(hwnd: HWND) -> String {
+            let mut pid: u32 = 0;
+            let _ = GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid == 0 {
+                return String::new();
             }
+            const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h.is_null() {
+                return String::new();
+            }
+            let mut buf = [0u16; 260];
+            let mut sz: u32 = 260;
+            let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut sz);
+            let _ = CloseHandle(h);
+            if ok != 0 && sz > 0 {
+                String::from_utf16_lossy(&buf[..sz as usize]).to_lowercase()
+            } else {
+                String::new()
+            }
+        }
+        unsafe extern "system" fn enum_cb(hwnd: HWND, l_param: LPARAM) -> BOOL {
             let mut buf = [0u16; 256];
             let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), 256);
             if len <= 2 {
@@ -666,14 +692,16 @@ mod win32_overlay {
             }
             let title = String::from_utf16_lossy(&buf[..len as usize]);
             let lower = title.to_lowercase();
-            let found = if lower.contains("anghami") && title.contains(" - ") {
+            let exe = process_exe_lower(hwnd);
+            // 1. Spotify Desktop (even when minimized to tray or title is purely "Artist - Song" without "Spotify"!)
+            let found = if exe.ends_with("\\spotify.exe") && title.contains(" - ") {
+                Some(("Spotify".to_string(), title.trim().to_string()))
+            } else if (exe.ends_with("\\anghami.exe") || lower.contains("anghami")) && title.contains(" - ") {
                 Some(("Anghami".to_string(), title.replace(" - Anghami", "").trim().to_string()))
-            } else if lower.ends_with(" - youtube") || lower.contains("youtube music") {
+            } else if IsWindowVisible(hwnd) != 0 && (lower.ends_with(" - youtube") || lower.contains("youtube music")) {
                 Some(("YouTube".to_string(), title.replace(" - YouTube", "").replace(" - Google Chrome", "").replace(" - Microsoft\u{200b} Edge", "").trim().to_string()))
             } else if lower.contains(" - vlc media player") {
                 Some(("VLC".to_string(), title.replace(" - VLC media player", "").trim().to_string()))
-            } else if lower.contains("spotify") && title.contains(" - ") {
-                Some(("Spotify".to_string(), title.replace(" - Spotify", "").trim().to_string()))
             } else {
                 None
             };
@@ -1164,7 +1192,7 @@ mod win32_overlay {
         record_ui_interaction("ui_check_update");
         STATE.with(|cell| {
             if let Some(s) = cell.borrow_mut().as_mut() {
-                s.status_text = "جاري فحص التحديثات (v1.6.2)...".to_string();
+                s.status_text = "جاري فحص التحديثات (v1.7.0)...".to_string();
             }
         });
         unsafe {
@@ -1174,8 +1202,8 @@ mod win32_overlay {
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework
 try {
-  $cur='v1.6.2'
-  $rel=Invoke-RestMethod -Uri 'https://api.github.com/repos/csa7mdm/maqam-pulse/releases/latest' -Headers @{'User-Agent'='MaqamPulse-Updater/1.6'} -TimeoutSec 15
+  $cur='v1.7.0'
+  $rel=Invoke-RestMethod -Uri 'https://api.github.com/repos/csa7mdm/maqam-pulse/releases/latest' -Headers @{'User-Agent'='MaqamPulse-Updater/1.7'} -TimeoutSec 15
   $curVer = [version]($cur.TrimStart('v'))
   $relVer = [version]($rel.tag_name.TrimStart('v'))
   if ($relVer -le $curVer) {
@@ -1224,7 +1252,7 @@ try {
     throw
   }
 } catch {
-  [System.Windows.MessageBox]::Show("Could not complete update right now:`n$($_.Exception.Message)`n`nCurrent version: v1.6.2 (still running safely)", "Maqam Pulse Updater", 'OK', 'Warning') | Out-Null
+  [System.Windows.MessageBox]::Show("Could not complete update right now:`n$($_.Exception.Message)`n`nCurrent version: v1.7.0 (still running safely)", "Maqam Pulse Updater", 'OK', 'Warning') | Out-Null
 }
 "#;
         let encoded_path = std::env::temp_dir().join("maqam_pulse_updater.ps1");
@@ -3231,7 +3259,7 @@ try {
         set_menu_bmp(sub_help, 2, make_menu_icon(1, silver));
         add_to(sub_help, CMD_GUIDE, "Show Quick Guide Inside Card");
         set_menu_bmp(sub_help, 3, make_menu_icon(6, silver));
-        add_to(sub_help, CMD_CHECK_UPDATE, "Check for Updates (v1.6.0 · 1-Click SHA256)");
+        add_to(sub_help, CMD_CHECK_UPDATE, "Check for Updates (v1.7.0 · 1-Click SHA256)");
         set_menu_bmp(sub_help, 4, make_menu_icon(14, teal));
         add_to(sub_help, CMD_HELP, "Help, Shortcuts && Support");
         set_menu_bmp(sub_help, 5, make_menu_icon(15, silver));
