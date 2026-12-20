@@ -1,6 +1,7 @@
 <div align="center">
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/csa7mdm/maqam-pulse/badge)](https://scorecard.dev/viewer/?uri=github.com/csa7mdm/maqam-pulse)
+[![Maqam Pulse MCP server](https://glama.ai/mcp/servers/csa7mdm/maqam-pulse/badges/score.svg)](https://glama.ai/mcp/servers/csa7mdm/maqam-pulse)
   <img src="assets/zen-pulse-icon.svg" width="76" height="76" alt="Maqam Pulse Icon" />
   <h1>Maqam Pulse <small>(مقام بلس · ونيس)</small></h1>
   <p><strong>A 548 KB pure-Rust desktop companion: calm system health, 58ms local MCP 2.0 diagnostics for AI agents, and Wanis (ونيس) zero-jargon mode for everyone.</strong></p>
