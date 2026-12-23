@@ -12,6 +12,8 @@
 
   <p>
     <a href="https://github.com/csa7mdm/maqam-pulse/releases/latest"><img src="https://img.shields.io/github/v/release/csa7mdm/maqam-pulse?style=flat-square&color=0ea5e9" alt="Latest Release" /></a>
+    <a href="https://github.com/csa7mdm/maqam-pulse/releases"><img src="https://img.shields.io/github/downloads/csa7mdm/maqam-pulse/total?style=flat-square&color=0f766e&label=downloads" alt="Downloads" /></a>
+    <a href="https://github.com/csa7mdm/maqam-pulse/stargazers"><img src="https://img.shields.io/github/stars/csa7mdm/maqam-pulse?style=flat-square&color=eab308&logo=github" alt="GitHub stars" /></a>
     <a href="https://github.com/csa7mdm/maqam-pulse/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/csa7mdm/maqam-pulse/ci.yml?style=flat-square" alt="CI Status" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0%20%2B%20Commercial-E5C07B?style=flat-square" alt="License" /></a>
     <img src="https://img.shields.io/badge/Dependencies-0%20External%20Crates-2DD4BF?style=flat-square" alt="Zero Dependencies" />
@@ -45,6 +47,8 @@ Download [`maqam-pulse-v1.0.0.mcpb`](https://github.com/csa7mdm/maqam-pulse/rele
 
 **Option 3 — Portable Edition (Zero install / USB-ready):**
 Download [`zen-pulse-v1.0.0-windows-x64-portable.zip`](https://github.com/csa7mdm/maqam-pulse/releases/latest), unzip anywhere, and double-click **`zen-pulse.exe`**.
+
+> **Running Maqam Pulse or `zen-pulse-mcp` on Windows 11?** If the 58ms local diagnostic or desktop widget earned a spot on your taskbar, a [GitHub star](https://github.com/csa7mdm/maqam-pulse/stargazers) helps other builders find it (and [open an issue](https://github.com/csa7mdm/maqam-pulse/issues/new) if a hardware sensor misreads).
 
 **Option 4 — Instant CLI Diagnostic, Network Doctor & Bluetooth Bridge:**
 ```powershell
